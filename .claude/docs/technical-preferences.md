@@ -10,44 +10,52 @@
 
 ## Engine & Language
 
-- **Engine**: [TO BE CONFIGURED — run /setup-engine]
-- **Language**: [TO BE CONFIGURED]
-- **Rendering**: [TO BE CONFIGURED]
-- **Physics**: [TO BE CONFIGURED]
+- **Engine**: Web — Vite 8.3.4, TypeScript 7.0.2, Phaser 4.2.1
+- **Language**: TypeScript
+- **Rendering**: Phaser 4 (WebGL), Canvas fallback
+- **Physics**: none (no physics library; movement and collision are the game's own)
+- **Package manager**: yarn 1.22 (`yarn.lock`). `npm test` runs the test scripts;
+  it does not manage dependencies
+- **Installed, not yet wired**: Vue 3.5.46 + `@vitejs/plugin-vue` 6.0.11 (UI layer),
+  Fastify 5.12.8 (REST backend). Neither is imported by game code yet
 
 ## Input & Platform
 
 <!-- Written by /setup-engine. Read by /ux-design, /ux-review, /test-setup, /team-ui, and /dev-story -->
 <!-- to scope interaction specs, test helpers, and implementation to the correct input methods. -->
 
-- **Target Platforms**: [TO BE CONFIGURED — e.g., PC, Console, Mobile, Web]
-- **Input Methods**: [TO BE CONFIGURED — e.g., Keyboard/Mouse, Gamepad, Touch, Mixed]
-- **Primary Input**: [TO BE CONFIGURED — the dominant input for this game]
-- **Gamepad Support**: [TO BE CONFIGURED — Full / Partial / None]
-- **Touch Support**: [TO BE CONFIGURED — Full / Partial / None]
-- **Platform Notes**: [TO BE CONFIGURED — any platform-specific UX constraints]
+- **Target Platforms**: Web (browser, on a server; phone and desktop browsers)
+- **Input Methods**: Keyboard/Mouse, Touch
+- **Primary Input**: Mouse (click-to-move) and touch; the game also runs itself
+- **Gamepad Support**: None
+- **Touch Support**: Partial (tap to open a chest and to move; not yet checked on hardware)
+- **Platform Notes**: Runs in a browser. Mouse click on the floor moves the hero;
+  the hero also walks on its own (idle). Attacks and skills fire automatically.
+  UI panels (inventory, character, skill tree) are built with Vue, over the Phaser canvas
 
 ## Naming Conventions
 
-- **Classes**: [TO BE CONFIGURED]
-- **Variables**: [TO BE CONFIGURED]
-- **Signals/Events**: [TO BE CONFIGURED]
-- **Files**: [TO BE CONFIGURED]
-- **Scenes/Prefabs**: [TO BE CONFIGURED]
-- **Constants**: [TO BE CONFIGURED]
+- **Classes**: PascalCase (`GameHook`)
+- **Variables**: camelCase (`newState()`)
+- **Signals/Events**: `on<Event>` (`onChestOpened`)
+- **Files**: kebab-case (`rules.ts`, `skill-tree.vue`)
+- **Scenes/Prefabs**: snake_case (`dungeon_floor`)
+- **Constants**: SCREAMING_SNAKE (`STEP`)
 
 ## Performance Budgets
 
-- **Target Framerate**: [TO BE CONFIGURED]
-- **Frame Budget**: [TO BE CONFIGURED]
-- **Draw Calls**: [TO BE CONFIGURED]
+- **Target Framerate**: 60 fps
+- **Frame Budget**: 16.6 ms
+- **Draw Calls**: [TO BE CONFIGURED — measured when the dungeon scene exists]
 - **Memory Ceiling**: [TO BE CONFIGURED]
 
 ## Testing
 
-- **Framework**: [TO BE CONFIGURED]
+- **Framework**: Vitest (unit, `tests/unit/`) and Playwright (integration,
+  `tests/integration/`), both from the web scaffold
 - **Minimum Coverage**: [TO BE CONFIGURED]
-- **Required Tests**: Balance formulas, gameplay systems, networking (if applicable)
+- **Required Tests**: Balance formulas (damage, drop rates, floor scaling),
+  gameplay systems (combat, loot, inventory, skill tree), save/offline-progress maths
 
 ## Forbidden Patterns
 
@@ -57,7 +65,9 @@
 ## Allowed Libraries / Addons
 
 <!-- Add approved third-party dependencies here -->
-- [None configured yet — add as dependencies are approved]
+- Phaser 4.2.1 — the game view and loop
+- Vue 3.5.46 — the UI layer (approved; wiring later)
+- Fastify 5.12.8 — the REST backend (approved; wiring later)
 
 ## Architecture Decisions Log
 
@@ -70,12 +80,15 @@
 <!-- Read by /code-review, /architecture-decision, /architecture-review, and team skills -->
 <!-- to know which specialist to spawn for engine-specific validation. -->
 
-- **Primary**: [TO BE CONFIGURED — run /setup-engine]
-- **Language/Code Specialist**: [TO BE CONFIGURED]
-- **Shader Specialist**: [TO BE CONFIGURED]
-- **UI Specialist**: [TO BE CONFIGURED]
-- **Additional Specialists**: [TO BE CONFIGURED]
-- **Routing Notes**: [TO BE CONFIGURED]
+- **Primary**: lead-programmer (Web has no engine specialist agent)
+- **Language/Code Specialist**: lead-programmer (TypeScript review)
+- **Shader Specialist**: lead-programmer (Phaser WebGL work)
+- **UI Specialist**: lead-programmer (Vue and Phaser UI)
+- **Additional Specialists**: [None — Web has no engine sub-specialists]
+- **Routing Notes**: Web engine and API questions go to `lead-programmer`, checked
+  against `docs/engine-reference/web/VERSION.md`. Gameplay mechanics go to
+  `gameplay-programmer`; UI implementation to `ui-programmer`; the backend to
+  `lead-programmer` until an ADR says otherwise.
 
 ### File Extension Routing
 
@@ -84,9 +97,9 @@
 
 | File Extension / Type | Specialist to Spawn |
 |-----------------------|---------------------|
-| Game code (primary language) | [TO BE CONFIGURED] |
-| Shader / material files | [TO BE CONFIGURED] |
-| UI / screen files | [TO BE CONFIGURED] |
-| Scene / prefab / level files | [TO BE CONFIGURED] |
-| Native extension / plugin files | [TO BE CONFIGURED] |
+| Game code (`.ts` in `src/game/`) | gameplay-programmer |
+| Shader / material files | lead-programmer |
+| UI / screen files (`.vue`, HUD) | ui-programmer |
+| Scene / prefab / level files (scene data) | gameplay-programmer |
+| Native extension / plugin files | lead-programmer |
 | General architecture review | Primary |
