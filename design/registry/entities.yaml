@@ -54,7 +54,7 @@
 #   in any other shape is reported as unsupported layout, with its number.
 
 version: 1
-last_updated: ""
+last_updated: "2026-11-27"
 
 # ─── ENTITIES ────────────────────────────────────────────────────────────────
 # Named game-world objects: enemies, NPCs, characters, factions, bosses.
@@ -123,7 +123,267 @@ items: []
 #   output_range[min, max], added
 # Optional: expression (the actual formula), notes
 
-formulas: []
+formulas:
+  - name: deriveAffixes
+    status: active
+    source: design/gdd/item-and-affix-model.md
+    referenced_by:
+      - design/gdd/item-and-affix-model.md
+      - design/gdd/attributes-and-derived-stats.md   # system 5 consumes {POW,SPD,RES,VIT,HP} + PEN_permille
+      - design/gdd/equipment-and-statblock.md        # system 8 calls it once per equipped slot, never caches
+      - design/gdd/essence-and-dismantle.md          # system 13 writes spec.alloc / spec.kBoost which this reads
+    variables:
+      - baseId
+      - rarity
+      - ilvl
+      - affixSeed
+      - spec
+    output_range: [0, 24]
+    expression: "pure function of (baseId, rarity, ilvl, affixSeed, spec?); allocates B=24 points across k=1..4 attrs; PEN returned as integer permille"
+    notes: "Owner system 3. Determinism is load-bearing: same 4-tuple -> identical affixes (R2/R9). PEN is integer permille (min(900, pts*80)), NOT float, to preserve bit-exact replay (system 5 C-3). B=24 per slot for all rarities; rarity only widens k_max and pool depth. Consumers 8/9/13/19/27/28/29 must not cache or recompute. FIFTH PARAMETER spec (added 2026-12-07): an optional overlay {alloc, kBoost?}. When absent/null the result is BIT-IDENTICAL to the pre-2026-12-07 four-argument version - that is the migration-safety precondition, since every existing save lacks the field. spec.alloc overrides which attributes get points; spec.kBoost widens k_max. spec NEVER enters the hash: it is an overlay on the result, not an input to what gets rolled. It also NEVER widens PEN_MAX_POINTS - a rare upgraded to kBoost 3 still has PEN 0."
+    added: 2026-11-27
+    revised: ""
+
+  - name: rollRarity
+    status: active
+    source: design/gdd/loot-and-auto-pickup.md
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/systems-index.md   # system 9 row
+    variables:
+      - h
+      - lootBand
+    output_range: [0, 3]
+    expression: "RARITY[weightedPick(h, RARITY_WEIGHTS[lootBand])] where RARITY = ['common','rare','epic','legendary']"
+    notes: "Owner system 9. Contract DEFECT as authored (D2, 2026-12-04): the GDD writes weightedPick(d, w, labels) with three args; system 2's weightedPick takes two and returns an INDEX. The expression above is the intended shape. Also D2: the GDD's F1 says a zero weight is legal ('that tier never appears') but system 2's F4a rejects every weight < 1 - resolve by swapping the table, not by passing 0."
+    added: 2026-12-04
+    revised: ""
+
+  - name: dropOne
+    status: active
+    source: design/gdd/loot-and-auto-pickup.md
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/systems-index.md   # system 9 row
+      - design/gdd/counter-rng.md     # consumer of allocEvent + nextUint32
+      - design/gdd/chest-system.md    # system 11 must reuse this, never reimplement (its R4)
+    variables:
+      - rngEvent
+      - lootBand
+      - floor
+    output_range: [0, 4294967295]
+    expression: "rarity = rollRarity(nextUint32(seed, LOOT, rngEvent, 0), lootBand); slot = SLOTS[nextUint32(seed, LOOT, rngEvent, 1) mod 3]; affixSeed = nextUint32(seed, LOOT, rngEvent, 2); baseId = BASE_TABLE[lootBand][slot][affixSeed mod len]"
+    notes: "Owner system 9. THIS EXPRESSION IS THE SUPERSEDED PRE-D1 FORM and is here only so the three-sample shape stays legible: the AS-DECIDED contract (system 9 D1, resolved 2026-12-04) is ONE allocEvent per drop -> subject = eventId, with index 0/1/2 for rarity/slot/affixSeed, and index 3 for the second-item check; nextUint32 never advances cursor. The GDD's F2 body still calls a non-existent r1.advance() - system 9's X4, unfixed. D3: BASE_TABLE does not exist anywhere - system 3 must add it (band x slot -> baseId[], ids only, no stats). Until D3 lands this formula has no baseId source and system 3's own deriveAffixes returns null for an unknown baseId. System 11's chest path depends on the AS-DECIDED contract, not on the expression above."
+    added: 2026-12-04
+    revised: ""
+
+  - name: passesFilter
+    status: active
+    source: design/gdd/loot-and-auto-pickup.md
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/systems-index.md   # system 9 row
+    variables:
+      - item
+      - filter
+    output_range: [0, 1]
+    expression: "item.rarity >= filter.minRarity AND (filter.slots empty OR item.slot in filter.slots) AND (filter.attrs empty OR deriveAffixes(item...).attrs intersects filter.attrs)"
+    notes: "Owner system 9. PURE and intentionally narrow: it may read only the item's own four fields plus deriveAffixes, and must NEVER compare against equipped gear - that comparison is auto-equipping, which the concept lists as an anti-pillar (line 221). AC25 machine-checks this by grepping the source for 'equipped'. Empty set means no restriction (safe direction). The attrs test is INTERSECTION-non-empty, not all-must-match, so a k=1 common still passes."
+    added: 2026-12-04
+    revised: ""
+
+  - name: onCombatResult
+    status: active
+    source: design/gdd/loot-and-auto-pickup.md
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/systems-index.md   # system 9 row
+    variables:
+      - outcome
+      - floor
+      - rngState
+    output_range: [0, 2]
+    expression: "if outcome != 'win' return no drops; else n = 1 (+1 if nextUint32(seed, LOOT, event, 3) mod 1000 < (dropMultiplier - 1.0) * 1000); call dropOne n times in order"
+    notes: "Owner system 9. CONFLICT NOT RESOLVED (D6, 2026-12-04): this function drops only on 'win', but game-concept.md line 161 locks 'defeat also gives XP and drops (at the floor's normal-enemy rate)'. The GDD's own justification mis-states system 7, which grants XP on BOTH 'win' and 'retreat'. Either this follows the concept or the concept must change; blocks concept consistency. Being pure makes it replayable offline (C-3), which is the one property that must survive whichever way D6 is resolved."
+    added: 2026-12-04
+    revised: ""
+
+  - name: manualDismantleValue
+    status: active
+    source: design/gdd/item-and-affix-model.md
+    referenced_by:
+      - design/gdd/item-and-affix-model.md
+      - design/gdd/systems-index.md   # line 134: flat 1.0/item, overflow 0.005/item, purchase 120
+    variables:
+      - item
+    output_range: [1, 1]
+    expression: "manualDismantleValue() = 1 (flat; not rarity-scaled, not shape-scaled) - but ONLY for provenance=thisSession"
+    notes: "Owner system 13 (essence-and-dismantle) holds the final value; system 3 freezes only the SHAPE contract (flat + by-source, R8). Rarity-scaled {1,3,8,20} was REJECTED 2026-11-27: it re-opens absence farming (~5000 essence/day vs 10.25 calibration) and breaks Pillar 6. Overflow is a SEPARATE, LOWER rate (0.005/item via integer accumulator) - overflow != manual by design. PROVENANCE IS PART OF THE SHAPE, not an optimisation (system 3 line 142, added 2026-11-30): 1.0 applies ONLY to items picked up in the CURRENT session. Items carried across a return go through the overflow accumulator at 0.005 even when manually dismantled, because otherwise a daily-return player manually dismantling the 60 carried items earns ~70.5 essence/day and a 120 purchase costs 1.7 days instead of 11.4 - an order of magnitude hole in Pillar 6. The key is WHEN THE ITEM WAS PICKED UP, not when it is dismantled; so a player who forgets to clear the bag is not punished with extra essence, they simply fall to 0.005."
+    added: 2026-11-27
+    revised: 2026-12-07
+
+  - name: overflowYield
+    status: active
+    source: design/gdd/item-and-affix-model.md
+    referenced_by:
+      - design/gdd/item-and-affix-model.md
+      - design/gdd/essence-and-dismantle.md   # system 13 is the ONLY caller that writes back
+    variables:
+      - acc
+      - n
+    output_range: [0, 4294967295]
+    expression: "{ essence: floor((acc + n) / 200), remainder: (acc + n) mod 200 }"
+    notes: "Owner system 3 (F5); system 13 holds the final OVERFLOW_BATCH value and is the ONLY writer of essence.value / essence.accumulator. PURE and single-writer: the old signature took only n and read essence.accumulator inside, which violated purity AND let systems 18 and 13 each call it, double-counting the same n. Must be INTEGER arithmetic - a float 0.005 breaks structuredClone round-trip reproducibility (concept line 526). Boundary tests: (0,0)->{0,0}; (0,199)->{0,199}; (0,200)->{1,0}; two n=30 calls from acc=150 -> {0,180} then {1,10}, total 1 NOT 2."
+    added: 2026-12-07
+    revised: ""
+
+  - name: essenceRate
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/systems-index.md   # system 13 row
+    variables:
+      - batch
+    output_range: [0, 100]
+    expression: "passivePerDay = LOOT_DAILY_RATE / OVERFLOW_BATCH; activePerSession = ACTIVE_ITEMS_PER_SESSION * 1; ratio = (active/2h) / (passive/24h)"
+    notes: "Owner system 13. This is the system's ONLY design proof, and the number concept line 524 uses to argue Pillar 6 holds in practice. Verified 2026-12-07: passive 10.55/day, active 20/session, 11.37 days per 120 purchase, 23x active/passive. SENSITIVITY - only OVERFLOW_BATCH moves the ratio: 400->45x, 200->23x, 100->11x, 50->6x. Changing PURCHASE_COST does NOT move it at all (it scales both sides). So price is safe to tune; OVERFLOW_BATCH is the one that must not be touched casually."
+    added: 2026-12-07
+    revised: ""
+
+  - name: effectiveKMax
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/item-and-affix-model.md   # consumed inside deriveAffixes when spec.kBoost is present
+      - design/gdd/systems-index.md   # system 13 row
+    variables:
+      - item
+    output_range: [1, 4]
+    expression: "min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))"
+    notes: "Owner system 13. WHY AN UPGRADE WRITES kBoost RATHER THAN CHANGING rarity: rarity is one of F4's hash inputs, so mutating it re-rolls the entire item into a different shape - precisely the 'random reroll' concept line 585 forbids, and the player would pay and get something unpredictable. kBoost is an overlay increment that leaves rarity and affixSeed untouched. It widens k_max and pool tier ONLY: PEN_MAX_POINTS is looked up by the ORIGINAL rarity and kBoost never participates, so a rare upgraded to kBoost 3 has k cap 4 but still PEN 0."
+    added: 2026-12-07
+    revised: ""
+
+  - name: forgeSpec
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/systems-index.md   # system 13 row
+    variables:
+      - item
+      - alloc
+    output_range: [0, 4294967295]
+    expression: "item.spec = {...item.spec, alloc}; validates sum(alloc)==24, attrs in slot pool, |alloc| <= effectiveKMax, alloc.PEN <= PEN_MAX_POINTS[rarity]"
+    notes: "Owner system 13. The player SPECIFIES the allocation - deterministic, no RNG. This does not violate concept line 585's 'no random reroll': that line forbids paying to roll again (which rewards luck); specifying rewards JUDGEMENT, since the player must already know what shape the wall needs. That is Pillar 4's mechanism. Preview must be pure - repeatedly trying different allocations before paying is expected behaviour, so preview must never write spec or deduct essence."
+    added: 2026-12-07
+    revised: ""
+
+  - name: forgeUpgrade
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/systems-index.md   # system 13 row
+    variables:
+      - item
+    output_range: [0, 4]
+    expression: "assert kBoost < MAX_KBOOST; item.spec.kBoost += 1; essence.value -= PURCHASE_COST"
+    notes: "Owner system 13. MUST REJECT AT THE CAP RATHER THAN CHARGE AND DO NOTHING (kboost-capped) - charging for a no-op is the most direct way this system can take the player's money for nothing. Rejects when kBoost is already MAX_KBOOST=3. Also must not be mistaken for a rarity upgrade: the item stays rare, it just gains k options, and it never gains PEN."
+    added: 2026-12-07
+    revised: ""
+
+  - name: enemyArmorFor
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/attributes-and-derived-stats.md   # system 5 OQ1: safe-cap validation (pools 41/51/61 -> armor <= 20/30/40)
+      - design/gdd/item-and-affix-model.md           # system 3: PEN_RATE=0.08 crossover A*=12.5 must land inside band 1's range
+    variables:
+      - bandIndex
+      - floorIndex
+      - family
+    output_range: [2, 20]
+    expression: "FAMILY_ARMOR[family](clamp(ARMOR_MIN[bandIndex] + ARMOR_STEP[bandIndex] * floorIndex, ARMOR_MIN[bandIndex], ARMOR_MAX[bandIndex]))"
+    notes: "Owner system 4. ARMOR_MIN=[3,8,14], ARMOR_STEP=[1,2,2], ARMOR_MAX=[8,16,20]. FAMILY_ARMOR: brute=identity, stalker=max(2, 4a/5), swarm=max(2, (a+1)/2). Brute medians 5/12/18. Band 1 range 8-16 straddles system 3's PEN crossover A*=1/0.08=12.5, which is what makes PEN situational there; band 0 (2-7) is entirely below A*, so PEN is a negative asset in band 0 (corroborates system 3 OQ1: band 0 common/rare only). Max within-floor high/low ratio is exactly 2.00 (do not widen). If these tables are scaled down ~30% (brute medians 3.5/8.4/12.6), PEN_RATE must RISE to ~1/8.4=0.119 - the earlier 0.056 was both arithmetically wrong and directionally reversed. ARMOR_MAX at system 5's safe cap (20/30/40) is a data-author FORBIDDEN ZONE: the optimal split inverts to 'SPD -> 0'."
+    added: 2026-11-30
+    revised: "2026-12-01 (family scaling; medians 5/12/18; bandIndex 0-based; 0.119)"
+
+  - name: incomingPENFor
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/attributes-and-derived-stats.md   # system 5 OQ4 (latter half): typical incomingPEN
+    variables:
+      - bandIndex
+      - slot
+    output_range: [0, 900]
+    expression: "ENEMY_PEN_PROFILE[bandIndex][slot]; bosses use BOSS_PEN[bossId] (slot columns: front/flank/rear)"
+    notes: "Owner system 4. Integer permille, same unit and same bit-exact-replay reason as system 3's PEN_permille. Regular enemies: band0 all 0, band1 [0,100,200], band2 [0,300,0]. Bosses: Boss 5 = 700, Boss 10 = 0, Boss 15 = 400. Boss 5's 700 is what makes the diagnosis line 'the boss's PEN went through your armor' a real mechanic: VIT 10 -> armor 10 -> effArmor 3 -> DRpermille 56 (from 166), i.e. 5.6% from 16.6%. Values > 900 are forbidden (system 5 clamps to [0,0.90])."
+    added: 2026-11-30
+    revised: ""
+
+  - name: wallCheck
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/systems-index.md   # C-1 (RNG-independent) and C-2 (per-axis evidence)
+    variables:
+      - build
+      - bossDef
+    output_range: [0, 1]
+    expression: "netSwingPermille = playerDamage*1000 - healPerSec*playerPeriodMs; netTTKms = ceil(bossHp*1000/netSwingPermille)*playerPeriodMs (requires netSwingPermille>0); hitTaken = max(1, ceil(bossDamage*(1000-DRpermille)/1000)); damageTaken(ms) = floor(ms/bossPeriodMs)*hitTaken (dual: piecewise at CORROSION_ONSET_SEC=20s, pre half uses hitTaken, post uses hitTakenCorroded); endurance: bossHp=0 AND damageTaken(timeout*1000) < playerMaxHp; sustain: net>0 AND netTTKms<=timeout*1000 AND damageTaken(netTTKms) < playerMaxHp; dual: net>0 AND netTTKms<=timeout*1000 AND damageTaken(timeout*1000, corroded) < playerMaxHp"
+    notes: "Owner system 4 defines the SHAPE and checks[]; system 15 implements the evaluator (pure function, C-1: RNG-independent). All quantities integer arithmetic - no random term, no float accumulation, so '5/5 fail unchanged' is constructive. checks[] vocabulary is exactly [survival, ttk, heal]; endurance -> [survival], sustain/dual -> all three. Emits per-check booleans rather than a single pass/fail, which is the C-2 evidence contract system 17 needs to name a failed axis. The old survivalMs quantity is DELETED: it had two incompatible spellings (ms and seconds) and two implementations were guaranteed. damageTaken is in units of DAMAGE, not milliseconds - do not put it in a ms variable. WALLS (2026-12-01): Boss 5 endurance hp=0/dmg=30/per=1300/armor=0/pen=700/heal=0/to=30; Boss 10 sustain hp=1500/dmg=14/per=1200/armor=12/pen=0/heal=120/to=60; Boss 15 dual hp=400/dmg=20/per=1300/armor=9/pen=400/heal=100/to=40. STRICT INVERSE verified 2026-12-01 by enumeration over 11 329 builds at 161 points: B5|269, B10|385, B15|28, all pairwise intersections 0, triple intersection 0. Witnesses: tank 24/12/20/30/75 passes B5 only; glass 70/50/15/10/16 passes B10 only; duel 36/42/9/10/64 passes B15 only; balanced 40/30/24/30/37 fails all three. The grid is SAMPLED (steps 4/6/8, RES in [8,60]) and PEN=0 is a conservative assumption - Stage A must re-run with PEN on real numbers; these are NOT conclusions."
+    added: 2026-11-30
+    revised: "2026-12-01 (endurance axis; integer net-TTK model; piecewise corrosion; new wall values and witnesses)"
+
+  - name: diagnose
+    status: active
+    source: design/gdd/failure-diagnosis.md
+    referenced_by:
+      - design/gdd/failure-diagnosis.md
+      - design/gdd/systems-index.md   # system 17 row
+    variables:
+      - DiagnosisInput
+    output_range: [0, 3]
+    expression: "diagnose(DiagnosisInput) -> Diagnosis | null; kind 'boss' reads BossOutcome.checks[] (system 15); kind 'run' is DEFERRED (OQ4); passes are REFERENCED never recomputed; re-derives final/mechanism shares with systems 5/6/14 pure functions and cross-checks each leg against upstream bit-for-bit, throwing DiagnosisMismatch on any difference"
+    notes: "Owner system 17. PURE: no Math.random, no Date.now, no GameState writes, no persistent fields - the offline path must produce axes with no screen (systems-index line 143). BOSS ONLY as of 2026-12-11: kind='run' is DEFERRED (OQ4) - no production caller exists (system 18 diagnoses only boss defeats; system 10 never pauses on a floor failure) and its formulas cannot be aligned with system 6 (CombatInput has no stance, run needs effAtkPeriod, CombatOutcome has no per-leg actual, window undefined). passed is always the upstream value (R3): ONLY system 15 line 260 says 17 must not recompute; the earlier attribution to system 6 line 636 was WRONG - that line is a UI-table row promising only outcome. MECHANISM ATTRIBUTION IS NOT COUNTERFACTUAL: it neutralises ONE mechanism inside ONE leg and recomputes that leg (incomingPEN->0, corrosion->null, interceptPermille->0, enemyPeriodPermille->1000, healPerSec->0, COMPANION_DAMAGE->0); it never builds an alternative SubmittedBuild or re-runs resolveBoss, the 'automatic build optimiser' anti-pillar. Shares are measured on GAP (signed shortfall), not on actual, because survival's actual is smaller-is-better and ttk's is larger-is-worse. Shares are NOT additive: hitTaken is a ceil() result, so two mechanisms together are non-linear; at most ONE note per failed leg. NOTE SELECTION 2026-12-11 (user ruling, supersedes strict argmax): report mechanisms whose individual neutralisation flips the leg to pass (individually-sufficient causes); headline = largest such contribution, coFaultCount = how many others also suffice; fall back to largest positive contribution when none flips; null when nothing is positive. Two stance mechanisms can NEVER be reported: neutralising interceptPermille or enemyPeriodPermille always makes the leg worse, so contribution is always <= 0 while only positive contributions are reported. Verified literals 2026-12-11: duel 36/42/9/10/64 vs Boss 5 = 667/640 (598 without PEN, so armour penetration FLIPS the verdict); duel vs Boss 10 = heal -12916 / ttk INFINITY / survival 600/640; hybrid 44/34/9/16/58 (FIVE-tuple, VIT 16) vs Boss 15 = 540/580 PASSES (the old 'hybrid 44/34/9/58 = 585/580' was a tuple misread, VIT 9, withdrawn); hybrid vs Boss 5 = 644/580 with enemyPen contribution +115; dual-wall witness 30/50/8/21/52 vs Boss 15 = 525/520 fail by 5, contributions enemyPen +45 and corrosion +15, each alone flips, coFaultCount 1. permastunned returns kind=config-error with NO legs - it is a data error, not a build failure."
+    added: 2026-12-10
+    revised: "2026-12-11 (boss-only scope; heal subtraction in ttk; identity assembly; note semantics = individually-sufficient + coFaultCount; hybrid literal corrected to 5-tuple; stance sentence retired)"
+
+  - name: legContribution
+    status: active
+    source: design/gdd/failure-diagnosis.md
+    referenced_by:
+      - design/gdd/failure-diagnosis.md
+    variables:
+      - leg
+      - mechanism
+      - input
+    output_range: [-1000000, 1000000, "INFINITY"]
+    expression: "contribution(leg, m) = gap(leg | m as submitted) - gap(leg | m neutralised), where gap is the direction-normalised shortfall (survival: actual-threshold in damage; heal: -netDpsMilli; ttk: actual-threshold in ms, INFINITY if unkillable)"
+    notes: "Owner system 17. POSITIVE means the mechanism is widening the shortfall (hurting); negative means it is helping. Measured on GAP, not on actual: survival's actual is smaller-is-better and ttk's is larger-is-worse, so actual(neutral)-actual(original) gives opposite signs on the two legs for the same 'hurting' mechanism. Contribution is relative to the SUBMITTED input, not to another stance: burst's intercept is already 0, so contribution(stanceIntercept) for a burst submission is 0, not +253 (253 is guard->burst, the wrong comparison). INFINITY input yields INFINITY output (sub(INF, finite) = INF; sub(INF, INF) is defined as 0 so it never enters maxBy). NOTE SELECTION 2026-12-11: the note reports mechanisms that ALONE flip the leg to pass, with a co-fault count for the rest; the plain argmax over positive contributions is only the fallback when nothing flips the leg. If no mechanism is positive the note is null - the honest and common result ('you are short, nothing is hurting you')."
+    added: 2026-12-10
+    revised: "2026-12-11 (INFINITY in the range; sufficient-cause note semantics)"
+
+  - name: diagnosisScalar
+    status: active
+    source: design/gdd/failure-diagnosis.md
+    referenced_by:
+      - design/gdd/failure-diagnosis.md
+      - design/gdd/systems-index.md   # system 21 row: must emit scalars
+    variables:
+      - Diagnosis
+    output_range: [0, 3]
+    expression: "toScalar(Diagnosis) -> { kind: 'boss', axes: failedLegs.map(l => l.leg), axis: axes[0], gap: legGap(axes[0]), unit: unitOf(axes[0]) } | null"
+    notes: "Owner system 17. The ONLY shape system 21 reads - the return-summary panel must emit scalars (concept 588: essence, floors, failed axes), and a panel that reads the per-leg notes turns one line into a table. axes is ordered by legsFor(axis), so the scalar is stable across runs. gap is the PRIMARY AXIS'S OWN shortfall, not a cross-unit maximum: the old 'max over failed legs' put damage, ms and milli-per-mille/s into one max and could name one axis while printing another axis's number. gap is always accompanied by unit. gap is INFINITY when the primary axis is an unkillable ttk leg (OQ5: no second infinite leg exists to validate ordering against). Returns null for kind=config-error (permastunned) - a data error must not enter the return panel as a failed axis. run is DEFERRED (OQ4) so kind is 'boss' only today."
+    added: 2026-12-10
+    revised: "2026-12-11 (primary-axis gap + unit, not a cross-unit max; kind 'boss' only)"
 
 # Example:
 #
@@ -148,17 +408,1284 @@ formulas: []
 #     revised: ""
 
 
-# ─── CONSTANTS ───────────────────────────────────────────────────────────────
-# Named numerical values referenced across multiple systems.
+  - name: hash32
+    status: active
+    source: design/gdd/counter-rng.md
+    referenced_by:
+      - design/gdd/counter-rng.md
+      - design/gdd/systems-index.md   # C-1 / C-3 determinism contract
+      - design/gdd/item-and-affix-model.md   # F4 uses its own FNV-1a+h, NOT this function (see notes)
+    variables:
+      - seed
+      - domain
+      - subject
+      - index
+    output_range: [0, 4294967295]
+    expression: "finalize(finalize(finalize(finalize(seed XOR 0x9E3779B9) XOR domain) XOR subject) XOR index), finalize = lowbias32 avalanche using Math.imul"
+    notes: "Owner system 2. FOUR uint32 inputs; all must pass isUint32 or it throws RangeError('rng-input-not-uint32') - JS XOR sign-extends negatives, so hash32(-1,...) differs from hash32(0xFFFFFFFF,...) and accepting both silently would make server and client disagree. nextUint32/nextFloat are views of this (float = v/2**32, strictly < 1). Domain-separated: value depends on which event, not on draw order, so a retry or a skipped branch cannot shift later values. Avalanche constants are algorithm constants, never tuning knobs - changing one reshuffles every existing save. System 3's deriveAffixes builds its OWN FNV-1a over (baseId, rarity, ilvl, affixSeed) and must keep doing so: replacing it with hash32 would change every derived item in every save."
+    added: 2026-12-02
+    revised: ""
+
+  - name: floorTimeSec
+    status: active
+    source: design/gdd/auto-explore-and-encounters.md
+    referenced_by:
+      - design/gdd/auto-explore-and-encounters.md
+      - design/gdd/systems-index.md   # system 10 row
+    variables:
+      - floor
+      - battles
+    output_range: [2200, 86400]
+    expression: "ROOM_COUNT * ROOM_S + sum over i of ceil(battles[i].tMs / 1000)"
+    notes: "Owner system 10. WALK FLOOR IS 2200 s (20 rooms x 110 s = 36.7 min) and cannot be lower - every battle adds to it. Anchor 40.0 min requires battles averaging 20 s; the Pillar 2 ceiling (48 min, = 10 floors per 8 h absence) is breached at 68 s average. ceil, not round, is the C-3-safe direction: rounding down would let offline advance FURTHER than watched time, which is the divergence direction C-3 exists to prevent. Result is always whole seconds (system 4 R12). Registered upper bound 86400 is a sanity cap, not a design value."
+    added: 2026-12-04
+    revised: ""
+
+  - name: stanceModifiers
+    status: active
+    source: design/gdd/companion-and-stances.md
+    referenced_by:
+      - design/gdd/companion-and-stances.md
+      - design/gdd/combat-resolution.md   # system 6 consumes the four multipliers
+      - design/gdd/systems-index.md   # system 14 row
+    variables:
+      - stance
+    output_range: [0, 2500]
+    expression: "STANCE_DEFS[stance] -> {interceptPermille, companionDamage, enemyPenReduction, enemyPeriod}"
+    notes: "Owner system 14. PURE LOOKUP - no arithmetic here; system 6 substitutes the four values into its own closed form. NEVER MIXES ROWS: there is no path that combines two stances, which is R1. Exactly one stance is active at all times and there is NO 'none' state - allowing a null stance would turn it into an optional slot and make 'bring which one' stop meaning 'leave which two behind'. Values: guard {400,1000,0,1000}; burst {0,2500,0,1000}; disrupt {0,800,900,1600}. PRECONDITION: COMPANION_DAMAGE must be 10 (43% of player output). At system 6's old placeholder of 3 (18%), guard dominates 124:2 and the three-way choice collapses to one - measured."
+    added: 2026-12-07
+    revised: ""
+
+  - name: stanceCoverage
+    status: active
+    source: design/gdd/companion-and-stances.md
+    referenced_by:
+      - design/gdd/companion-and-stances.md
+      - design/gdd/systems-index.md   # system 14 row
+    variables:
+      - grid
+    output_range: [0, 100]
+    expression: "coverage(s) = count(s is best in cell) / count(cell winnable); require min(coverage) >= 15%"
+    notes: "Owner system 14. A TUNING-TIME CHECK, not a runtime formula - it never runs in the game. It exists because a stance that is never optimal makes 'choose one of three' mean 'choose one of two plus a trap', which is worse than two stances because it looks like a choice. Current values at COMPANION_DAMAGE 10 / VIT 10 over a 300-cell grid (152 winnable): guard 36 (24%), burst 70 (46%), disrupt 46 (30%). ANTI-TESTS: interceptPermille 900 -> guard >=99% (dominance); companionDamage(guard) 700 -> guard 5% (trap); enemyPeriod 2000 -> disrupt dominant. No parameter set can push all three above 33% - that would mean no true optimum exists."
+    added: 2026-12-07
+    revised: ""
+
+  - name: resolveBoss
+    status: active
+    source: design/gdd/boss-build-check.md
+    referenced_by:
+      - design/gdd/boss-build-check.md
+      - design/gdd/counter-rng.md   # C-1: the 2-arg signature is the contract's landing
+      - design/gdd/systems-index.md   # system 15 row
+    variables:
+      - build
+      - bossDef
+    output_range: [0, 3]
+    expression: "resolveBoss(build, bossDef) -> BossOutcome { passed, checks[] }"
+    notes: "Owner system 15. EXACTLY 2 PARAMETERS and no rng - C-1 ('walls are independent of randomness') is enforced by the type system, not by convention (counter-rng R6). PURE: no Math.random, no clock, no writes. checks[] carries per-leg evidence {leg, passed, actual, threshold, unit} because without it system 17 can only say 'you lost' (systems-index line 29). ALL LEGS ARE COMPUTED - never short-circuit at the first failure, or the diagnosis screen hides the legs that have headroom. Uses system 6's TIMELINE model (dealt/taken), NOT system 4 F6's single-source netSwingPermille - F6 has no companion and no stance, and COMPANION_DAMAGE is now 43% of output. Measured agreement between the two models over 2,250 builds: B5 100%, B10 96%, B15 99%, so wall values need no change. BuildError is THROWN, never returned as passed:false - otherwise a save defect increments the loss counter."
+    added: 2026-12-07
+    revised: ""
+
+  - name: netTTK
+    status: active
+    source: design/gdd/boss-build-check.md
+    referenced_by:
+      - design/gdd/boss-build-check.md
+      - design/gdd/systems-index.md   # system 15 row
+    variables:
+      - final
+      - bossDef
+      - stance
+    output_range: [0, 2000000]
+    expression: "min{ T >= 0 : floor(T/playerPeriodMs)*playerDamage + floor(T/COMPANION_PERIOD)*companionDmg - floor(healPerSec*T/1000) >= bossHp }"
+    notes: "Owner system 15. SOLVED BY BISECTION, never closed-form and never floating point - dealt(T) is a step function and a closed form misses by one swing at a beat boundary. Search cap is resolveTimeoutMs * TTK_SEARCH_CAP_PERMILLE/1000; if the cap is not met the result is the INFINITY sentinel, NOT the cap value - 'cannot kill' and 'kills slowly' must stay distinguishable in data. scale: COMPANION_DAMAGE 10 / COMPANION_PERIOD 1500. Player PEN is deliberately NOT read (system 4 F6's conservative reading)."
+    added: 2026-12-07
+    revised: ""
+
+  - name: healLeg
+    status: active
+    source: design/gdd/boss-build-check.md
+    referenced_by:
+      - design/gdd/boss-build-check.md
+      - design/gdd/systems-index.md   # system 15 row
+    variables:
+      - final
+      - bossDef
+    output_range: [-999000, 999999999]
+    expression: "playerDamage*1000000/playerPeriodMs + COMPANION_DAMAGE*1000000/COMPANION_PERIOD - healPerSec*1000 > 0"
+    notes: "Owner system 15. Asks 'can it be killed at all', not 'how fast'. It is the precondition for ttk and survival. STRICTLY GREATER THAN ZERO - an exact tie is a LOSS (E2): marking an unkillable boss as a pass would show the player a wall they can never clear. Player damage uses max(1, POW - armor), so this leg can only fail because the boss out-heals the player, never because the player's damage computed to zero."
+    added: 2026-12-07
+    revised: ""
+
+  - name: survivalLeg
+    status: active
+    source: design/gdd/boss-build-check.md
+    referenced_by:
+      - design/gdd/boss-build-check.md
+      - design/gdd/systems-index.md   # system 15 row
+    variables:
+      - final
+      - bossDef
+      - stance
+      - window
+    output_range: [0, 999999]
+    expression: "floor(window/enemyPeriod)*localHit (+ post-onset corroded segment on dual) < HP*10"
+    notes: "Owner system 15. UNIT IS DAMAGE, NOT MILLISECONDS - system 4 F6 already renamed takenMs to damageTaken for this reason, and the unit field is pinned to 伤害 so an implementer cannot put it in a millisecond variable. Window by axis: endurance and dual use resolveTimeoutMs, sustain uses netTTKms - BUT when the sustain wall is unkillable the window falls back to resolveTimeoutMs (never 0), because an unkillable boss means the player eats the full timeout and returning 0 would pass the leg for a player who is dead in the actual game. max(1, ...) guarantees at least 1 damage per hit, so the player is never immune."
+    added: 2026-12-07
+    revised: ""
+
+  - name: TTK_SEARCH_CAP_PERMILLE
+    status: active
+    source: design/gdd/boss-build-check.md
+    referenced_by:
+      - design/gdd/boss-build-check.md
+      - design/gdd/systems-index.md   # system 15 row
+    variables: []
+    output_range: [1500, 4000]
+    expression: "searchCapMs = resolveTimeoutMs * TTK_SEARCH_CAP_PERMILLE / 1000"
+    notes: "Owner system 15. THE SYSTEM'S ONLY KNOB, value 2000. It is the bisection range, not a gameplay value. Safe 1500-4000; ABOVE 4000 the INFINITY sentinel and 'kills very slowly' start to be indistinguishable in data, and BELOW 1500 legitimately slow builds get misreported as INFINITY. Should track system 4's resolveTimeoutSec at 1.5-4x - beyond that the ttk number stops meaning anything on a diagnosis screen ('kills it in 1,400 seconds' reads as noise)."
+    added: 2026-12-07
+    revised: ""
+
+  - name: canAdvance
+    status: deprecated
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables:
+      - progression
+    output_range: [0, 1]
+    expression: "progression.floor < FLOOR_COUNT AND progression.consecutiveBossLosses < STALL_THRESHOLD AND progression.checksThisAbsence < MAX_BOSS_CHECKS_PER_ABSENCE"
+    notes: "DEPRECATED 2026-12-07 - superseded by canWalk (kept for provenance, never deleted). The old single predicate answered BOTH 'may the offline walk continue' and 'may the player submit', so `stalled` blocked submission too and soft-locked the player. canWalk (offline only) and maySubmit (manual) replaced it. Still three conditions, no `cleared` - the old form could not distinguish floor 15 reached from Boss 15 beaten."
+    added: 2026-12-07
+    revised: "2026-12-07: deprecated, split into canWalk + maySubmit"
+
+  - name: canWalk
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables:
+      - progression
+    output_range: [0, 1]
+    expression: "progression.floor <= FLOOR_COUNT AND progression.consecutiveBossLosses < STALL_THRESHOLD AND progression.checksThisAbsence < MAX_BOSS_CHECKS_PER_ABSENCE AND NOT progression.cleared"
+    notes: "Owner system 16 (added 2026-12-07, replaces canAdvance; expression corrected 2026-12-10 from `<` to `<=` - the `<` form contradicted this very note and made the game uncompletable offline, since the walk stopped at floor 15 before the Boss 15 check). FOUR conditions, added NOT cleared. The road's only 'may the offline auto-walk continue' predicate; system 18 calls it once per floor and uses walkStep() to advance non-boss floors. scale: FLOOR_COUNT 15 (system 4), STALL_THRESHOLD 5, MAX_BOSS_CHECKS_PER_ABSENCE 3. The cap NEVER truncates a legal transition in the MVP - the run has exactly 3 boss checks (floors 5/10/15), so N=3 loses no advance; it is written for Alpha's 100 floors. (It can still be DERIVED as check-budget at {floor 15, losses>=1, checks 3}, but R3 ends that absence first.) N=2 is the only value observable in the MVP. Does NOT read level - see R6: the boss is the band gate, level_cap only caps XP. SEPARATE from maySubmit (= NOT cleared AND at a boss floor): stalled blocks the offline walk but NEVER manual submission, or the player is soft-locked. floor=15 with cleared=false is TRUE (arena reached, boss still to fight); floor=15 with cleared=true is FALSE (floor-cap)."
+    added: 2026-12-07
+    revised: "2026-12-10: floor term `<` -> `<=` (F1 defect); walkStep added; check-budget wording corrected"
+
+  - name: maySubmit
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables:
+      - progression
+    output_range: [0, 1]
+    expression: "NOT progression.cleared AND at-a-boss-floor (isBossFloor(progression.floor))"
+    notes: "Owner system 16 (added 2026-12-07; boss-floor precondition added 2026-12-10). The player's 'may I submit the boss check manually' predicate. DELIBERATELY separate from canWalk: `stalled` (5 losses) sets canWalk=false but leaves maySubmit=true, because a win is the only way to clear the streak and blocking it would be a permanent soft-lock - the opposite of the stall's stated purpose. Only `cleared` blocks submission (and the floor must be a boss floor - a fresh save at floor 1 cannot submit a boss check; the old form leaked this to the UI). This matches the 'NOT an absence punishment' anti-pillar."
+    added: 2026-12-07
+    revised: "2026-12-10: added boss-floor precondition"
+
+  - name: walkStep
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables:
+      - progression
+    output_range: [1, 15]
+    expression: "if (NOT isBossFloor(progression.floor)) AND (progression.floor < FLOOR_COUNT) AND (NOT progression.cleared) -> floor+1; else identity"
+    notes: "Owner system 16 (added 2026-12-10). The seventh API function, compensating a real hole: the state machine said 'non-boss floor -> floor+1' only in prose, and none of the six functions advanced floor. Without it, system 18 would write progression.floor directly - violating R1's 'sole writer' invariant, and invisible to AC26. This is the ONLY primitive that advances a non-boss floor; a boss floor's next step is recordOfflineCheck / recordManualAttempt. Returns the input unchanged at a boss floor, at FLOOR_COUNT, or once cleared."
+    added: 2026-12-10
+    revised: ""
+
+  - name: stopReason
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables:
+      - progression
+    output_range: [0, 4]
+    expression: "stalled if losses>=STALL_THRESHOLD; else floor-cap if cleared; else check-budget if checks>=MAX_BOSS_CHECKS_PER_ABSENCE; else none"
+    notes: "Owner system 16 (revised 2026-12-07: literals replaced by named knobs; floor-cap now derived from `cleared`, not floor>=FLOOR_COUNT; revised 2026-12-10). Closed five-value enum: none / boss-lost / check-budget / floor-cap / stalled. PRECEDENCE IS MEANINGFUL: stalled (blocks offline only) outranks floor-cap outranks check-budget (deferred). The 'floor 15, cleared, losses 5' boundary reports stalled but is UNREACHABLE - clearing requires beating Boss 15, and a win clears losses. boss-lost is NOT produced by this derived function - R3 returns it as an EVENT on failure, but only when that failure did NOT reach STALL_THRESHOLD (else R3 returns stalled, matching this function's top priority). check-budget IS reachable as a derived value: {floor 15, losses>=1, checks 3, cleared false} is reachable (win Boss 5 -> win Boss 10 -> lose Boss 15) and derives check-budget; it is never an ABSENCE outcome because R3 terminates that absence first. 'time-expired' is NOT in this enum - it is composed by system 18's AbsenceOutcome, because this system reads no clock. Every value must be showable to the player."
+    added: 2026-12-07
+    revised: "2026-12-07: knobs not literals; floor-cap from cleared; time-expired moved to system 18. 2026-12-10: check-budget reachability corrected; R3 event-vs-derived precedence pinned"
+
+  - name: absenceDepth
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables:
+      - hours
+      - startFloor
+    output_range: [1, 15]
+    expression: "slots = floor(hours*60/FLOOR_MINUTES); clearedThrough = min(startFloor + slots - 1, FLOOR_COUNT); absenceDepth = min(clearedThrough + 1, FLOOR_COUNT); bossChecks = count(f in BOSS_FLOORS where startFloor <= f <= clearedThrough)"
+    notes: "Owner system 16 (revised 2026-12-07: added startFloor param, range [1,15] not [0,15]; values shift +1 because it now returns the floor INDEX reached, not floors traversed). A DESIGN-TIME check, never runs in the game. It answers one question: what does the N cap actually constrain? Answer: nothing, in the MVP. From floor 1: 8 h -> floor 13 (11-14 across system 10's 36.7-48 min range, so the 8 h row is not robust) / 2 checks; 12 h and beyond -> clears the 15-floor MVP, ending floor-cap not time-expired / 3 checks. scale: FLOOR_MINUTES 40.0 nominal (system 10 floorTimeSec anchor), BOSS_FLOORS [5,10,15]. In Alpha (100 floors, boss every 5) a 24 h absence yields 7 checks; N=3 then stops the team on floor 16 (move-then-check after beating Boss 15), NOT floor 15. N=2 binds in the MVP from 8 h, stopping on floor 11 after beating Boss 10."
+    added: 2026-12-07
+    revised: "2026-12-07: added startFloor, range [1,15], Alpha stop is floor 16"
+
+  - name: absencesToStall
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables:
+      - stallThreshold
+      - lossesPerAbsence
+    output_range: [1, 8]
+    expression: "ceil(STALL_THRESHOLD / max(1, lossesPerAbsence)); lossesPerAbsence = 1 by R3 (offline)"
+    notes: "Owner system 16 (revised 2026-12-07: output_range widened from [1,5] to [1,8] - over STALL_THRESHOLD's own safe range 3-8 the result is 3-8; online gives 1 within a session). Because R3 ends an offline absence at the FIRST failure, one absence yields at most 1 loss, so 5 consecutive losses span 5 absences. THIS IS NOT A DEFECT - it is the literal meaning of Pillar 2's 'detector, not a length regulator'. A stall can never trigger inside a single offline absence; an online player can lose 5 times in minutes (E4), so '5 absences' is not '5 days' online."
+    added: 2026-12-07
+    revised: "2026-12-07: output_range [1,8]; online can be 1"
+
+  - name: MAX_BOSS_CHECKS_PER_ABSENCE
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables: []
+    output_range: [2, 4]
+    expression: "checksThisAbsence >= MAX_BOSS_CHECKS_PER_ABSENCE -> stop this absence (deferred, not blocking)"
+    notes: "Owner system 16. Value 3 (concept line 156). DEFERRED type, not blocking - concept line 150 says only 5 consecutive losses are blocking; making this blocking would violate Pillar 6's 'NOT an absence punishment'. ONLINE manual submission is NOT constrained by this (only by STALL_THRESHOLD) - otherwise the player could only try 3 times a day, which is a punishment. DEAD RULE IN MVP: see canWalk."
+    added: 2026-12-07
+    revised: "2026-12-07: concept line 149->150"
+
+  - name: STALL_THRESHOLD
+    status: active
+    source: design/gdd/run-progression-stall-and-band-gate.md
+    referenced_by:
+      - design/gdd/run-progression-stall-and-band-gate.md
+      - design/gdd/systems-index.md   # system 16 row
+    variables: []
+    output_range: [3, 8]
+    expression: "consecutiveBossLosses >= STALL_THRESHOLD -> stopReason = stalled (blocks OFFLINE only)"
+    notes: "Owner system 16. Value 5 (concept line 157). The only blocking stop besides the endgame - and it blocks the OFFLINE auto-walk only: maySubmit stays true, so a manual win clears it (R4) and there is no permanent soft-lock. Counted PER BOSS INSTANCE (equivalently per floor in this state machine - no lastBossId needed) and cleared on a win; not by loadout fingerprint, which would create a 'change one point and the counter resets' infinite loop. 5 attempts (5 absences offline OR 5 retries in minutes online), so it is a PRODUCT decision and a soft-lock backstop, NOT a calibratable balance value."
+    added: 2026-12-07
+    revised: "2026-12-07: blocks offline only; 5 attempts not 5 days"
+
+  - name: drawEncounter
+    status: active
+    source: design/gdd/auto-explore-and-encounters.md
+    referenced_by:
+      - design/gdd/auto-explore-and-encounters.md
+      - design/gdd/systems-index.md   # system 10 row
+    variables:
+      - h
+      - floor
+    output_range: [0, 2]
+    expression: "floor.enemies[ weightedPick(h, floor.encounterWeights) ]"
+    notes: "Owner system 10. PURE and SELECT-ONLY: it returns one of the rows already in floor.enemies[] and must never construct an EnemyRow - all enemy numbers come from system 4. Output range [0,2] reflects the 2-3 rows a floor carries, not a hard cap. STRICTER THAN SYSTEM 4 (E2): system 4 permits a zero slot weight with a warning; system 10 rejects it, because zeroing a slot deletes a mechanic (zeroing band 2's flank deletes ALL incomingPEN in that band) and the deletion is silent to the player. weightedPick, not rangeDraw: rangeDraw is uniform and cannot express 'this floor leans on flank'."
+    added: 2026-12-04
+    revised: ""
+
+  - name: corridorCount
+    status: active
+    source: design/gdd/auto-explore-and-encounters.md
+    referenced_by:
+      - design/gdd/auto-explore-and-encounters.md
+      - design/gdd/systems-index.md   # system 10 row
+      - design/gdd/floor-and-boss-definitions.md   # (X1, pending) defines corridorRoomPermille semantics
+    variables:
+      - floor
+    output_range: [0, 20]
+    expression: "round(floor.corridorRoomPermille * ROOM_COUNT / 1000) with half-up rounding"
+    notes: "Owner system 10 (the semantic), field owned by system 4 (X1, not yet landed). corridorRoomPermille is an integer permille, 0-1000. It changes the RATIO of corridor rooms, never the room count - the count is the global ROOM_COUNT = 20. The ORDER of types is derived deterministically from the floor number and never from RNG (AC22): if it came from RNG, the corridor layout would change every time the save was reloaded. Half-up rounding matches system 4 F4's convention."
+    added: 2026-12-04
+    revised: ""
+
+  - name: rangeDraw
+    status: active
+    source: design/gdd/counter-rng.md
+    referenced_by:
+      - design/gdd/counter-rng.md
+      - design/gdd/systems-index.md   # system 11 (chest count), system 9 (rarity band index)
+    variables:
+      - h
+      - lo
+      - hi
+    output_range: [0, 4294967295]
+    expression: "lo + (h mod (hi - lo + 1))"
+    notes: "Owner system 2. Output range is [lo, hi] inclusive for the call; the registered [0, 2**32-1] is the widest legal span. Integer only, no float. lo > hi throws RangeError('range-empty'). Modulo bias is a RECORDED DECISION, not an oversight: relative over-representation is 1/floor(2**32/span), which is ~1e-8 for every span the game uses (loot rows, encounter kinds, chest counts all < 100). Rejection sampling is refused because it would have to advance index, breaking the property that index is caller-chosen and cursor is the only moving part. Re-evaluate only if a call site needs span > 1e5; the fix then belongs at that call site."
+    added: 2026-12-02
+    revised: ""
+
+  - name: weightedPick
+    status: active
+    source: design/gdd/counter-rng.md
+    referenced_by:
+      - design/gdd/counter-rng.md
+      - design/gdd/systems-index.md   # system 9 loot rarity weights, system 10 encounter weights
+      - design/gdd/loot-and-auto-pickup.md   # rollRarity calls weightedPick(h, RARITY_WEIGHTS[lootBand])
+      - design/gdd/auto-explore-and-encounters.md   # drawEncounter calls weightedPick(h, encounterWeights)
+    variables:
+      - h
+      - weights
+    output_range: [0, 3]
+    expression: "W=sum(weights); r=h mod W; first i with r<weights[i], subtracting as you go"
+    notes: "Owner system 2. Integer only. Registered output_range [0,3] reflects the MVP's 4-entry rarity/encounter tables, not a hard cap - the real bound is len(weights)-1. Validation ORDER is part of the spec: empty table -> 'weights-empty'; any non-positive-integer entry -> 'weights-invalid' (so [0,0] is 'weights-invalid', NOT 'weights-empty': the two have different causes and collapsing them sends the caller to fix the wrong thing); sum > 2**32-1 -> 'weights-too-large'. Negative weights are REJECTED rather than clamped because they silently make earlier entries unreachable (measured: [-4,10] returns index 1 for every h). A zero entry is also rejected: it changes W and therefore every other entry's probability, so switching an option off at runtime must be done by swapping the table, not by zeroing a weight."
+    added: 2026-12-02
+    revised: ""
+
+  - name: allocEvent
+    status: active
+    source: design/gdd/counter-rng.md
+    referenced_by:
+      - design/gdd/counter-rng.md
+      - design/gdd/systems-index.md   # C-4 rng slice, system 18 replay order
+      - design/gdd/state-envelope-and-migrations.md   # rng slice field 'cursor'
+      - design/gdd/loot-and-auto-pickup.md   # D1: ONE allocEvent per drop, index 0/1/2
+      - design/gdd/auto-explore-and-encounters.md   # R4: ONE allocEvent per encounter, index 0
+      - design/gdd/chest-system.md   # R8: ONE allocEvent per ACCUMULATED chest, at accumulation time
+    variables:
+      - cursor
+    output_range: [0, 4294967295]
+    expression: "{ eventId: cursor, nextCursor: cursor + 1 }"
+    notes: "Owner system 2. cursor is an EVENT ordinal, not a draw counter - that distinction is what makes the stream order-independent. Never reused; a rollback does not return an ordinal. cursor=0xFFFFFFFF throws RangeError('rng-cursor-exhausted') and leaves cursor unchanged; it must NOT wrap, because wrapping silently restarts the world's stream and the only symptom a player sees is 'worse luck'. Not reachable in practice (497 days at 100 events/s, 13.6 years at 10/s) but it must be a named refusal rather than a silent behaviour. The ONLY moving part in the whole system: nextUint32/nextFloat/rangeDraw/weightedPick all leave cursor untouched."
+    added: 2026-12-02
+    revised: ""
+
+  - name: resolveFloorCombat
+    status: active
+    source: design/gdd/combat-resolution.md
+    referenced_by:
+      - design/gdd/combat-resolution.md
+      - design/gdd/systems-index.md   # contract C-3 (call order, position 6)
+      - design/gdd/attributes-and-derived-stats.md   # its F1-F4/F7 are consumed verbatim
+      - design/gdd/floor-and-boss-definitions.md     # EnemyRow is the enemy input
+    variables:
+      - POW
+      - SPD
+      - VIT
+      - HP
+      - RES
+      - PEN
+      - companion.DAMAGE
+      - companion.PERIOD
+      - enemy
+      - timeoutSec
+      - corrosionOnsetSec
+    output_range: [0, 120000]
+    expression: "closed form, no loop: dealt(T)=floor(T/effAtkPeriod)*playerDamage + floor(T/companion.PERIOD)*companion.DAMAGE; taken(T)=hitsIn(T)*hitTaken (with corrosion split); ttk=min T with dealt>=enemy.hp, ttd=min T with taken>=playerMaxHp; earliest wins, ttd<=ttk breaks ties to retreat"
+    notes: "Owner system 6. FOUR-valued outcome {win, retreat, timeout, permastunned}, NOT a boolean - system 17 must distinguish 'could not survive' (retreat) from 'could not clear' (timeout) or it has no axis to name. CLOSED FORM, not per-tick simulation: this is what makes 1 Hz offline and 60 Hz online agree bit-for-bit (C-3), and it was verified against a per-event simulator on 25 cases with identical outcome AND identical tMs. Signature carries NO rng parameter - same shape as counter-rng R6; system 15 does not consume this function at all, the two resolvers are parallel, not upstream/downstream (C-3's chain is call ORDER, not data dependency). Player HP and enemy HP may go NEGATIVE: clamping to 0 destroys the 'how close was it' signal system 17 needs. Does not read enemy.family or enemy.slot. Does not synthesize stats (that is system 5) and does not pick enemy numbers (that is system 4)."
+    added: 2026-12-02
+    revised: ""
+
+  - name: xpToNext
+    status: active
+    source: design/gdd/xp-and-levels.md
+    referenced_by:
+      - design/gdd/xp-and-levels.md
+      - design/gdd/systems-index.md   # system 7 row
+    variables:
+      - L
+      - XP_BASE
+    output_range: [40, 3120]
+    expression: "xpToNext(L) = XP_BASE * L, with XP_BASE = 40 -> L1 needs 40, L19 needs 760, L39 needs 1560"
+    notes: "Owner system 7. LINEAR, chosen 2026-12-02 over quadratic and exponential: one parameter, no inflection point (an inflection point is a planning handle for how long to idle). Cumulative is therefore quadratic: L20 = 7600, L30 = 17400, L40 = 31200; each band costs 1.29x / 1.41x the previous. That smooth ratio is the reason exponential was rejected - it would make band 2 cost 3-5x band 1, at which point one enemy XP price cannot serve both. NEVER called at L >= levelCap (R4 intercepts first), so the 3120 upper bound is unreachable in band 2 (max 1560). XP_BASE = 0 is a load-time error (D3)."
+    added: 2026-12-03
+    revised: ""
+
+  - name: grantXP
+    status: active
+    source: design/gdd/xp-and-levels.md
+    referenced_by:
+      - design/gdd/xp-and-levels.md
+      - design/gdd/systems-index.md   # system 7 row
+      - design/gdd/attribute-points-and-respec.md   # system 12 spends the unspentPoints this produces
+    variables:
+      - level
+      - xp
+      - unspentPoints
+      - levelCap
+      - gain
+    output_range: [1, 40]
+    expression: "validate gain is a non-negative integer -> if level >= levelCap return {xp:0, discarded:gain} -> while level < levelCap and xp >= xpToNext(level): xp -= xpToNext(level), level += 1, unspentPoints += 1 -> if level >= levelCap: discarded = xp, xp = 0"
+    notes: "Owner system 7. PURE - no clock, no RNG (AC30/AC32). The loop is a WHILE, not an if: system 18's offline call passes a whole absence's XP at once and that is the normal case, not an edge case (E2); capping the number of levels per call would make offline slower than online, which is the divergence C-3 exists to prevent. Overflow is DISCARDED at the cap, never banked (R4) - banking would turn 'grind the stuck floor' into a cross-band level skip, which is Pillar 6's hole wearing a different shape. Invariants the levels slice's parse must enforce: 1 <= level <= levelCap; unspentPoints <= level - 1; 0 <= xp < xpToNext(level) while level < levelCap; xp == 0 at level == levelCap (E6)."
+    added: 2026-12-03
+    revised: ""
+
+  - name: combatEffAtkPeriod
+    status: active
+    source: design/gdd/combat-resolution.md
+    referenced_by:
+      - design/gdd/combat-resolution.md
+      - design/gdd/attributes-and-derived-stats.md   # F7 supplies stunMs_eff verbatim
+    variables:
+      - SPD
+      - stunMs_base
+      - RES
+      - enemy.periodMs
+    output_range: [200, 2400000]
+    expression: "stunMs_eff = max(ceil(base*20/100), ceil(base*40/(RES+40))); effAtkPeriod = stunMs_eff<=0 ? clamp(ceil(10000/SPD),200,2000) : stunMs_eff>=periodMs ? INF : ceil(baseAtkPeriod*periodMs/(periodMs-stunMs_eff))"
+    notes: "Owner system 6. This is the ONE genuinely new formula in the system - everything else copies system 5 or system 4. DUTY-CYCLE model: the stun is smeared across attack intervals rather than subtracting wall-clock per stun, which keeps the resolver closed-form (a per-stun subtraction makes total duration depend on how many stuns have happened so far, i.e. it stops being closed-form). PREMISE: stunMs_eff < enemy.periodMs. Holds in system 4 F3's data (longest stunMs_base 1200ms, shortest periodMs 2100ms, and stunMs_eff <= stunMs_base since reduction only shortens). stunMs_eff >= periodMs yields INF and the outcome 'permastunned', which is a DATA ERROR not a defeat - no build can fix it because stun reduction has an 80% floor. System 4 must validate stunMs_base < periodMs at load. Measured RES effect on a 600ms flank enemy: effAtkPeriod 1264ms (RES 8) -> 1053ms (RES 160), battle 12640ms -> 10530ms."
+    added: 2026-12-02
+    revised: ""
+
+  - name: combatTimeoutSec
+    status: active
+    source: design/gdd/combat-resolution.md
+    referenced_by:
+      - design/gdd/combat-resolution.md
+      - design/gdd/floor-and-boss-definitions.md   # BossDef.resolveTimeoutSec is the WALL's window, a different number (30/60/40)
+    variables:
+      - timeoutSec
+    output_range: [20, 120]
+    expression: "timeoutMs = timeoutSec * 1000"
+    notes: "Owner system 6. Value 60. Justified by measurement, not taste: the slowest legal win found is the tank build (12/10/20/30/70) clearing floor 5 in 27000ms, so 60s gives it 2.2x headroom while bounding one battle's offline cost to 60 seconds. INTERACTS WITH CORROSION: lowering this below CORROSION_ONSET_SEC (20) silently disables band 3's corrosion design for normal floors. NOT the same knob as BossDef.resolveTimeoutSec (30/60/40) - that is the wall's exam window, owned by system 4 and used by system 15; whether the two should be unified is an open question in combat-resolution OQ1."
+    added: 2026-12-02
+    revised: ""
+
+  - name: combatOutcome
+    status: active
+    source: design/gdd/combat-resolution.md
+    referenced_by:
+      - design/gdd/combat-resolution.md
+      - design/gdd/systems-index.md   # C-2 requires outcome to carry evidence
+      - design/gdd/xp-and-levels.md   # R2: win/retreat grant XP; timeout/permastunned do not
+    value: 4
+    unit: "values (win, retreat, timeout, permastunned)"
+    notes: "Owner system 6. A closed set, deliberately not a boolean. retroactively fixes C-2 for ordinary floors the way C-1/C-2 fix it for walls: system 17 cannot name a failed axis that system 6 does not emit. Mapping for the diagnosis screen: retreat -> defence axis (could not survive), timeout -> output axis (could not clear), permastunned -> configuration error (no build can fix it). win is the only success. DO NOT merge with system 4 F6's checks vocabulary ['survival','ttk','heal']: that is a wall's diagnostic dimensions, this is an ordinary floor's result. 'retreat' rather than 'death' is Pillar 1's wording - the character never dies, the cost is the time and the uncleared floor."
+    added: 2026-12-02
+    revised: ""
+
+  - name: isCapped
+    status: active
+    source: design/gdd/xp-and-levels.md
+    referenced_by:
+      - design/gdd/xp-and-levels.md
+      - design/gdd/systems-index.md   # system 16 reads it for the band gate
+    variables:
+      - level
+      - levelCap
+    output_range: [0, 1]
+    expression: "isCapped(level, levelCap) = level >= levelCap"
+    notes: "Owner system 7. A DERIVED predicate, not a tunable and not a stored field - registered only because system 16 (run-progression-stall-and-band-gate) and the UI both ask this exact question and must ask it the SAME way. `>=` not `==`: a save hand-edited or migrated to level > levelCap must read as capped, not as 'not capped yet' (D1 rejects such a save at parse, so this is belt-and-braces). Boundary matters for the player: level = levelCap - 1 is FALSE (one more level is still available) and level = levelCap is TRUE. Do NOT register levelCap twice under this name - levelCap is a system 4 constant and this reads it."
+    added: 2026-12-03
+    revised: ""
+
+  - name: admit
+    status: active
+    source: design/gdd/bag-cap.md
+    referenced_by:
+      - design/gdd/bag-cap.md
+      - design/gdd/loot-and-auto-pickup.md   # its AC33 was moved here; the drop caller
+      - design/gdd/chest-system.md           # chest products enter through admit
+      - design/gdd/systems-index.md          # system 19 row
+    variables:
+      - bag
+      - item
+    output_range: [0, 1]
+    expression: "items.length < capacity ? {bag': push(stamp(item)), admitted: 1, overflowed: 0} : {bag': bag, admitted: 0, overflowed: 1}; stamp(item) = {...item, pickedAt: currentSessionId}"
+    notes: "Owner system 19. PURE, and O(1) on the full-bag path (returns the SAME bag reference, no copy). NO EVICTION: a full bag never displaces an existing item, so there is no ordering rule anywhere in the system - that is what closes system 9's X13. System 3's suggested rarity->affixSeed->oldest order would have systematically deleted the band-0 k=1 all-HP common, which is the Boss 5 answer (system 3 line 477). Returning a COUNT and not an item is deliberate: the caller hands n and provenance to system 13's overflowYield ONCE PER EVENT. Calling overflowYield per item still yields the right total (it is additive) but writes the slice ~127 times per traversal. capacity is READ FROM THE SLICE, never hardcoded 60. NO dedupe: two bit-identical items occupy two slots - system 3 line 487 hands dedupe to 19 and bag-cap R4 explicitly declines it, because merging halves dismantle value and breaks 'nothing silently disappears'. Burns no RNG: system 19 is last in the C-3 chain (6->8->10->11->15->16->9->19)."
+    added: 2026-12-09
+    revised: ""
+
+  - name: provenance
+    status: active
+    source: design/gdd/bag-cap.md
+    referenced_by:
+      - design/gdd/bag-cap.md
+      - design/gdd/essence-and-dismantle.md   # system 13 R3 prices on this value
+      - design/gdd/systems-index.md           # system 19 row
+    variables:
+      - pickedAt
+      - currentSessionId
+    output_range: [0, 1]
+    expression: "(item.pickedAt === currentSessionId) ? 'thisSession' : 'carriedOver'"
+    notes: "Owner system 19. FAIL-CLOSED IN BOTH DIRECTIONS: pickedAt === undefined (a v2-migrated item) -> carriedOver, and currentSessionId itself being unavailable (system 19's X2, owed to the undesigned system 20) -> ALL items degrade to carriedOver. Neither branch may fall back to meta.savedAt: that makes 'refresh the page' a new session, and a returning player can dismantle 60 carried items at 1.0 each - the 1.7-day purchase hole quantified at system 3 line 142. The gap is 200x (1.0/item vs 0.005/item), so a wrong branch is not a rounding error. Use === not ==: undefined == 0 is true, which would misclassify every migrated item as thisSession."
+    added: 2026-12-09
+    revised: ""
+
+
 # Register a constant when it is defined in one GDD but another GDD must
 # agree with it (e.g., gold carry limit defined in economy but checked in
 # inventory, or base inventory slots defined in inventory but displayed in HUD).
 #
 # Required fields: name, status, source, referenced_by, value, unit, added
 
-constants: []
+constants:
+  - name: levelCap
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/systems-index.md   # system 4 row (Pillar 6 enforcement), F5 / R8
+      - design/gdd/attributes-and-derived-stats.md   # allocatable point counts 19/29/39 feed the armor safe-cap table
+      - design/gdd/xp-and-levels.md   # R4 stops accrual here; F3 isCapped; F1's cumulative table computed from 20/30/40
+    value: 20
+    unit: "level (formula: 20 + 10 * bandIndex -> 20/30/40)"
+    notes: "Owner system 4 (data field on FloorDefinition, exported per floor). System 7 is the SOLE enforcer (accrues levels and stops at the cap); system 16 does NOT read or enforce it (revised 2026-12-07: R6 user ruling - the boss is the gate, level is background; system 16 reads no level). Allocatable points = levelCap - 1 -> 19/29/39. LEVEL_CAP_BASE=20, LEVEL_CAP_STEP=10 are constants (changing either requires rerunning system 5's F6 non-collapse proof). UNVALIDATED initial values: criterion is that a normal clear of a band lands at 70-90% of the cap; too loose means waiting still works (Pillar 6 fails), hitting the cap means the cap itself is a wall. Measured in Stage A via debug-time-skip."
+    added: 2026-11-30
+    revised: ""
 
-# Example:
+  - name: compose
+    status: active
+    source: design/gdd/equipment-and-statblock.md
+    referenced_by:
+      - design/gdd/equipment-and-statblock.md
+      - design/gdd/systems-index.md   # system 8 row
+    variables:
+      - equipped
+      - deriveAffixes
+    output_range: [0, 72]
+    expression: "for each present slot: d = deriveAffixes(item.baseId, item.rarity, item.ilvl, item.affixSeed); flat[attr] += d[attr] ?? 0; pct[attr] += d.pct[attr] ?? 0 (MVP: 0); penSum += d.PEN ?? 0. Return {flat, pct, PEN_permille: min(900, penSum)}"
+    notes: "Owner system 8. PURE: no clock, no RNG, no player state, no cache (AC7/AC9). Emits Sigma-flat and PEN_permille only - it does NOT compute final attributes (that is system 5's F5: attr = max(1, floor((base + Sigma-flat) * (1 + Sigma-pct)))) and does NOT emit derived combat values. PEN is summed FIRST and clamped ONCE: clamping per-slot gives the same number today (only the weapon pool can roll PEN, system 3 R7) but is wrong the moment a second slot can. flat is order-independent (addition). pct is in the return shape but held at 0 for all of MVP - pre-reserved so Alpha's percentage affixes do not force an equip-slice migration. Upper bounds: flat 0..72 for POW (all three pools), 0..48 for SPD/RES/VIT/HP (two pools each)."
+    added: 2026-12-03
+    revised: ""
+
+  - name: submitBuild
+    status: active
+    source: design/gdd/equipment-and-statblock.md
+    referenced_by:
+      - design/gdd/equipment-and-statblock.md
+      - design/gdd/systems-index.md   # system 8 row
+    variables:
+      - state.equipped
+      - now
+    output_range: [0, 1]
+    expression: "snapshot = { block: compose(state.equipped), submittedAt: now }; return { equipped: state.equipped, submittedBuild: snapshot }"
+    notes: "Owner system 8. THE PILLAR 5 CARRIER: the only operation that writes submittedBuild, and equip/unequip never touch it (AC12/AC13) - that freeze is the entire mechanism behind 'the boss tests the build you last submitted'. Frozen value is a StatBlock BY VALUE, not an item reference (a reference would drift as the player re-equips) and not derived combat values (freezing those would make the displayed and actual HP disagree after any system 5 coefficient change, E1). now reaches submittedAt only and never enters compose, which is what keeps compose bit-replayable offline (C-3). submittedBuild === null is a real state meaning 'never submitted', not an all-zero build: system 15 must REFUSE the check (E3), because counting it as a loss would contaminate Pillar 5's 5/5-unmodified-must-fail assertion."
+    added: 2026-12-03
+    revised: ""
+
+  - name: equipItem
+    status: active
+    source: design/gdd/equipment-and-statblock.md
+    referenced_by:
+      - design/gdd/equipment-and-statblock.md
+      - design/gdd/systems-index.md   # system 8 row
+    variables:
+      - state.equipped
+      - slot
+      - item
+    output_range: [0, 3]
+    expression: "if slot not in {weapon, armor, charm} -> 'invalid-slot'; if item instance is in another slot -> 'item-already-equipped'; else set equipped[slot] = item, leaving submittedBuild untouched"
+    notes: "Owner system 8 (with unequip). THREE distinct items, one per slot, no cross-slot duplicates (R4) - and the duplicate test must compare INSTANCE IDENTITY, not the {baseId, rarity, ilvl, affixSeed} tuple (AC21/E4). System 3's R9 'same tuple derives the same item' is derivation determinism, not instance identity: two drops with identical fields are two items, one wearable and one in the bag. Equipping the same instance into the slot it already occupies is idempotent, not an error. An empty slot is legal and contributes 0 (R5) - bare-handed start is three empty slots, and if that were illegal the player would have no build to submit from the first second."
+    added: 2026-12-03
+    revised: ""
+
+  - name: XP_BASE
+    status: active
+    source: design/gdd/xp-and-levels.md
+    referenced_by:
+      - design/gdd/xp-and-levels.md
+    value: 40
+    unit: "XP (xpToNext(L) = XP_BASE * L)"
+    notes: "Owner system 7. A VERSIONED CONSTANT, not a runtime knob (E7): changing it reinterprets every existing save's progress toward the next level, so it needs a levels-slice version bump and a migration - or it may be changed freely during Stage A calibration while no saves exist. Same shape as system 5's HP_PER_POINT. 40 is a SHAPE anchor ('one 40-XP enemy = one level at L1'), NOT a pacing conclusion: how long a battle takes and how many battles a floor has are both undefined until system 10 (OQ2). Only the RATIO XP_BASE : enemy.xpReward is meaningful. PRIMARY RISK (CD-GDD-ALIGN 2026-12-03): if a normal band clear reaches only ~60% of level_cap, the cap is never hit in play, and system 7's one irreplaceable job becomes invisible - Pillar 6 still holds logically but the player never sees it."
+    added: 2026-12-03
+    revised: ""
+
+  - name: EQUIP_SLOTS
+    status: active
+    source: design/gdd/equipment-and-statblock.md
+    referenced_by:
+      - design/gdd/equipment-and-statblock.md
+      - design/gdd/item-and-affix-model.md   # R7 defines one pool per slot
+    value: 3
+    unit: "slots (weapon, armor, charm)"
+    notes: "Owner system 8 shape, concept line 74. NOT A TUNING KNOB: it is bound to three things at once - system 3's per-slot affix pools (R7), system 5's F6 non-collapse proof, and the concept's MVP declaration. Changing it is a redesign, not a balance pass: each extra slot raises Sigma-flat's ceiling by 24 and requires re-running F6. Listed in Tuning Knobs only so a reader knows the number is fixed by three other documents."
+    added: 2026-12-03
+    revised: ""
+
+  - name: enemyStunPerBand
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/attributes-and-derived-stats.md   # system 5 OQ2: RES must not be a dead stat
+    value: 1
+    unit: "stun-capable enemy types in band 0 (formula: STUN_PROFILE[bandIndex] nonzero entries -> 1/2/3)"
+    notes: "Owner system 4. STUN_PROFILE=[[0,600,0],[0,800,800],[400,800,1200]] ms, columns front/flank/rear. System 5 only REQUIRES bands 1-2 to have a control enemy and admits band 0 is a dead zone for RES without one; system 4 deliberately exceeds that with one 600ms flank enemy in band 0. Band 2's front stun is only 400ms so the brute is not simultaneously the toughest and the longest-controlling. Missing control enemies in a band makes RES meaningless there."
+    added: 2026-11-30
+    revised: "2026-12-01 (bandIndex 0-based; band 2 front 800->400)"
+
+  - name: bossAxis
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/systems-index.md   # C-1 / C-2
+      - design/art/art-bible.md       # principle two: silhouette topology keyed on axis
+    value: 3
+    unit: boss walls (Boss 5 = endurance, Boss 10 = sustain, Boss 15 = dual)
+    notes: "Owner system 4 (BossDef.axis field). THREE values but only TWO silhouette vocabularies exist in art-bible principle two; endurance reuses the defensive block distinguished by PROPORTION (wider, lower), and 'dual' is BOTH vocabularies present at once (solid block + outer ring). Neither is a third shape language. If 23/24 find either unreadable, art-bible principle two changes - NOT this enum (demoting dual to one of the two breaks Pillar 4 condition 2's mutual inverse on the third wall; giving endurance a new shape breaks the axis<->silhouette one-to-one). axis is a structural field, not a tuning knob: no numeric rebalance may change a silhouette. CHANGED 2026-12-01: Boss 5 was 'penetration' (a killable wall with high incomingPEN). The review proved any killable wall ranks builds by one product 'output x EHP', so offence and defence are perfectly substitutable and no penetration-type wall can reward defence; Boss 5 became an unkillable endurance wall (hp=0 sentinel) that never reads the output leg. incomingPEN=700 remains - its job is now to make armour cheap so the player invests HP. Concept Pillar 4 condition 2 was rewritten in step."
+    added: 2026-11-30
+    revised: "2026-12-01 (penetration -> endurance)"
+
+  - name: pointBonus
+    status: active
+    source: design/gdd/attribute-points-and-respec.md
+    referenced_by:
+      - design/gdd/attribute-points-and-respec.md
+      - design/gdd/systems-index.md   # system 12 row
+      - design/gdd/equipment-and-statblock.md   # system 8 must fold this into Sigma-flat EXACTLY ONCE
+    variables:
+      - points
+      - attr
+    output_range: [0, 78]
+    expression: "points[attr] * POINT_VALUE"
+    notes: "Owner system 12. DOUBLE-COUNT RISK (system 12 OQ3): system 5's attr formula ALREADY folds level points in - its Sigma-flat variable table reads 'upgrade points + gear flat affixes'. If system 8 also adds points*POINT_VALUE when emitting Sigma-flat, the point is effectively worth 4. There must be exactly one addition site, and the GDD names system 8's Sigma-flat emission as that site. Upper bound 78 is band 2 (39 points x 2); note that 78 + base 40 + gear 54 = 172, which EXCEEDS system 4's verified wall sweep range of 141/151/161 - see system 12 OQ1."
+    added: 2026-12-04
+    revised: ""
+
+  - name: spentPoints
+    status: active
+    source: design/gdd/attribute-points-and-respec.md
+    referenced_by:
+      - design/gdd/attribute-points-and-respec.md
+      - design/gdd/systems-index.md   # system 12 row
+    variables:
+      - points
+    output_range: [0, 39]
+    expression: "sum over POW/SPD/RES/VIT of points[X]"
+    notes: "Owner system 12. Exists so the conservation law can be stated: unspentPoints + spentPoints = level - 1. System 7 CANNOT check this - spentPoints is not in its slice, so it can only check the upper bound unspentPoints <= level - 1. The equality has to be checked somewhere that can see BOTH slices (system 12 OQ4 records that no such checkpoint currently exists - a structural gap, not a tuning issue)."
+    added: 2026-12-04
+    revised: ""
+
+  - name: respec
+    status: active
+    source: design/gdd/attribute-points-and-respec.md
+    referenced_by:
+      - design/gdd/attribute-points-and-respec.md
+      - design/gdd/systems-index.md   # system 12 row
+      - design/gdd/xp-and-levels.md   # line 136: respec refunds points but never lowers level
+    variables:
+      - unspentPoints
+      - points
+    output_range: [0, 39]
+    expression: "unspentPoints' = unspentPoints + spentPoints(points); points' = {0,0,0,0}"
+    notes: "Owner system 12. FREE, UNLIMITED, TOTAL refund, and NEVER lowers level (system 7 line 136). Concept line 182 argues why free is correct here: single-player, no currency, no death, so an irreversible misallocation is a soft-lock AND it pollutes symptom diagnosis (the player cannot tell whether the gear or the allocation is wrong). Partial/per-point refund is refused because it would need a history of which points were already refunded, and the envelope has no home for that. Respec with spentPoints = 0 is a legal no-op, not an error."
+    added: 2026-12-04
+    revised: ""
+
+  - name: levelShare
+    status: active
+    source: design/gdd/attribute-points-and-respec.md
+    referenced_by:
+      - design/gdd/attribute-points-and-respec.md
+      - design/gdd/systems-index.md   # system 12 row
+    variables:
+      - band
+    output_range: [0, 100]
+    expression: "(POINT_TOTAL[band] * POINT_VALUE) / (BASE_SUM + POINT_TOTAL[band] * POINT_VALUE + GEAR_TOTAL)"
+    notes: "Owner system 12. A DIAGNOSTIC, not a game rule - it exists only to make OQ1 visible. At POINT_VALUE = 2 the numbers are band 0 29%, band 1 38%, band 2 45% level share; gear falls to 41%/36%/31%. Level overtaking gear in the late bands runs against Pillar 4 ('your build is the answer'). At POINT_VALUE = 1 the band 2 figure is 29% and gear holds 41%. BASE_SUM 40 (12+10+8+10), GEAR_TOTAL 54 (18 x 3 slots)."
+    added: 2026-12-04
+    revised: ""
+
+  - name: POINT_VALUE
+    status: active
+    source: design/gdd/attribute-points-and-respec.md
+    referenced_by:
+      - design/gdd/attribute-points-and-respec.md
+      - design/gdd/systems-index.md   # system 12 row
+      - design/gdd/equipment-and-statblock.md   # folds it into Sigma-flat
+    value: 2
+    unit: "attribute points per unspent point (user decision 2026-12-04)"
+    notes: "Owner system 12. USER DECISION, but UNVERIFIED and flagged: at 2, band 2 totals 78 level points on top of base 40 + gear 54 = 172, which is PAST system 4's verified wall sweep (141/151/161), and level becomes a 45% strength share vs gear's 31%. Safe range 1-2. If Stage A shows the three walls stop being mutually exclusive at 172, or that stacking one attribute clears a wall, this must drop to 1. Do not change it without re-running system 4's wall enumeration."
+    added: 2026-12-04
+    revised: ""
+
+  - name: scheduledChests
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+    variables:
+      - elapsedSec
+      - alreadyHeld
+    output_range: [0, 30]
+    expression: "clamp(floor(elapsedSec / CHEST_INTERVAL_S), 0, CHEST_CAP - alreadyHeld)"
+    notes: "Owner system 11. THE ONE EASY-TO-WRITE-WRONG LINE: the clamp's upper bound is CHEST_CAP - alreadyHeld, NOT CHEST_CAP. Writing clamp(n, 0, 30) and then adding alreadyHeld overflows for every alreadyHeld > 17 (verified: 18 -> 31, 25 -> 38, 30 -> 43). Below 18 all three spellings agree, so tests that only cover small held counts miss it. Reads elapsed INTEGER seconds only - never Date.now, never online tick rate - so offline and online agree (C-3). Verified 2026-12-04 against the concept's own five-row table: 1h=1, 4h=6, 8h=13, 12h=20, 18h=30."
+    added: 2026-12-04
+    revised: ""
+
+  - name: chestSize
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+    variables:
+      - h
+    output_range: [1, 3]
+    expression: "CHEST_TIER_ITEMS[ weightedPick(h, CHEST_TIER_WEIGHTS) ]"
+    notes: "Owner system 11. The three chest tiers are ITEM COUNTS (1/2/3), never rarity floors. A rarity-floor reading (tier 1 = at least rare, tier 2 = at least epic) would make chests a second strength source that bypasses system 3's budget and Pillar 4's shape trade-offs - concept line 511 is explicit that chests are not the depth reward. Mean 1.5 items/chest at weights [60,30,10]; THAT WEIGHTING IS UNMEASURED (system 11 OQ4), so treat 1.5 as a design value, not a measurement."
+    added: 2026-12-04
+    revised: ""
+
+  - name: openChest
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+      - design/gdd/loot-and-auto-pickup.md   # reuse obligation: system 11 must call dropOne, not reimplement
+    variables:
+      - chest
+      - lootBand
+      - floor
+    output_range: [1, 3]
+    expression: "for i in 0..tier-1: nextUint32(seed, CHEST, chest.eventId, i) -> rollItemFromBand(...)"
+    notes: "Owner system 11 for the scheduling; the CONTENT path is system 9's dropOne and may not be reimplemented here (system 9 line 506 lists this as a reverse obligation - two drop paths drift apart). CRITICAL: rngCursor is UNCHANGED by opening a chest. The eventId is allocated one per chest at ACCUMULATION time (system 11 R8), so opening order cannot affect any value - if the ordinal were allocated at open time, the UI's click order would silently rewrite every subsequent drop, which is exactly C-3's named failure. Output range 1-3 is the item count per chest."
+    added: 2026-12-04
+    revised: ""
+
+  - name: bossChest
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+    variables:
+      - lootBand
+    output_range: [0, 3]
+    expression: "BOSS_CHEST_RARITY[lootBand]"
+    notes: "Owner system 11. An EXPLICIT TABLE, not max{r : RARITY_WEIGHTS[band][r] >= 1}. That derivation DEGENERATES TO LEGENDARY IN EVERY BAND, because system 9's three weight tables all carry a non-zero legendary weight (band 0 is 68/1,000,068) - so a band-0 boss chest would hand out a legendary, which is system 9's D7 defect reproduced. The table is rare/epic/legendary for bands 0/1/2 (one step above each band's modal rarity). Guarantee, not faucet: a 15-floor run yields only 3 boss chests (floors 5/10/15), i.e. 0.79%/1.29%/2.84% of a day's natural rate for that rarity. Output range is a rarity index, not an item count."
+    added: 2026-12-04
+    revised: ""
+
+  - name: COMPANION_DAMAGE
+    status: active
+    source: design/gdd/companion-and-stances.md
+    referenced_by:
+      - design/gdd/companion-and-stances.md
+      - design/gdd/combat-resolution.md   # system 6 reads companion.DAMAGE
+      - design/gdd/systems-index.md   # system 14 row
+    value: 10
+    unit: "damage per companion hit"
+    notes: "Owner system 14 (system 6 held a PLACEHOLDER of 3 pending this design). RAISED FROM 3 TO 10 as a precondition for system 14 to exist as a judgement: at 3 the companion is 18% of player output, so 'burst' (x2.5 companion) moves total DPS only +27% while 'guard' halves incoming damage (effective HP x2) - the defence leg outweighs the offence leg by an order of magnitude and guard wins 124 of 126 decisive cells. At 10 the companion is 43% of total output and coverage balances at 24/46/30. COST: total player DPS rises 74% (9.0 -> 15.67/s at POW 12 / armor 3), which system 4's 11,329-build three-wall exclusivity proof does NOT include. That proof must be re-run (system 14 X3 / OQ1) before this value is final."
+    added: 2026-12-07
+    revised: ""
+
+  - name: COMPANION_PERIOD
+    status: active
+    source: design/gdd/companion-and-stances.md
+    referenced_by:
+      - design/gdd/companion-and-stances.md
+      - design/gdd/combat-resolution.md
+      - design/gdd/systems-index.md   # system 14 row
+    value: 1500
+    unit: "milliseconds between companion attacks"
+    notes: "Owner system 14. System 6's guard is COMPANION.PERIOD >= 200 (below that companion DPS explodes). Held at a constant across all 15 floors, which means the companion's share of total output FALLS as the player's attributes grow - and 'burst' loses its leverage with it. Recorded as system 14 OQ5."
+    added: 2026-12-07
+    revised: ""
+
+  - name: CHEST_INTERVAL_S
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+      - design/gdd/auto-explore-and-encounters.md   # ~1.1 chests per 40-min floor
+    value: 2160
+    unit: "seconds per accumulated chest (36 minutes, integer)"
+    notes: "Owner system 11. Safe range 1800-3600. Together with CHEST_CAP it fixes the saturation point: cap x interval / 3600 = 18 h, which is the number the concept names. Changing only this one breaks that: 48 min with cap unchanged pushes saturation to 24 h. 36 rather than 16 or 60 is argued in the concept - faster than ~33 min saturates within a normal 8 h absence, slower than ~60 min means the 30 cap never engages and has effectively been deleted."
+    added: 2026-12-04
+    revised: ""
+
+  - name: CHEST_CAP
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+    value: 30
+    unit: "accumulated chests (excludes boss chests)"
+    notes: "Owner system 11. This is SATURATION, NOT A PENALTY: on reaching 30 accumulation stops and nothing already held is deducted (concept lines 226 and 511, 'not an absence penalty'). It caps CHESTS ONLY - XP and kill drops continue past it, which is the correction the concept made to its own earlier text. THE CAP EXCLUDES BOSS CHESTS: they live in chests.pending, not chests.queue, so a full queue never blocks a boss chest and 30 never truncates one. Safe range 20-40."
+    added: 2026-12-04
+    revised: ""
+
+  - name: CHEST_TIER_WEIGHTS
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+    value: [60, 30, 10]
+    unit: "integer weights over 3 tiers -> 1/2/3 items"
+    notes: "Owner system 11. UNMEASURED - system 11 OQ4 records that nothing supports these three numbers; they yield the design value 1.5 items/chest. Every entry must be >= 1 (weightedPick F4a forbids zero weights), so 'disable a tier' is not reachable by zeroing it - the array must be shortened instead. Length must equal CHEST_TIER_ITEMS.length or the floor is rejected at load."
+    added: 2026-12-04
+    revised: ""
+
+  - name: BOSS_CHEST_RARITY
+    status: active
+    source: design/gdd/chest-system.md
+    referenced_by:
+      - design/gdd/chest-system.md
+      - design/gdd/systems-index.md   # system 11 row
+      - design/gdd/loot-and-auto-pickup.md   # reads RARITY_WEIGHTS to derive the modal rarity this table steps above
+    value: { 0: rare, 1: epic, 2: legendary }
+    unit: "rarity per lootBand"
+    notes: "Owner system 11. Explicit because the 'max non-zero weight' derivation collapses to legendary in all three bands (see bossChest's note). Derived ordering is 'one step above the band's MODAL rarity': band 0 modal common (80%) -> rare; band 1 modal common (50%) -> epic; band 2 modal rare (42%) -> legendary. If system 9's weights are retuned this table must be recomputed - system 11 OQ3 records that it currently has no executable rule for that recomputation, only three hardcoded values. Never move these UP: a band-0 legendary is system 9's D7 defect."
+    added: 2026-12-04
+    revised: ""
+
+  - name: OVERFLOW_BATCH
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/item-and-affix-model.md   # shards the shape; system 13 owns the final value
+      - design/gdd/systems-index.md   # system 13 row
+    value: 200
+    unit: "items per 1 essence on the overflow channel (integer accumulator)"
+    notes: "Owner system 13. THE ONLY KNOB THAT MOVES THE ACTIVE/PASSIVE RATIO - verified 2026-12-07: 400->45x, 200->23x, 100->11x, 50->6x. PURCHASE_COST changes do not affect the ratio at all. Safe range 100-400; at 50 or below Pillar 6 fails in practice because waiting stops being an order of magnitude worse than playing. Do not change without recomputing essenceRate."
+    added: 2026-12-07
+    revised: ""
+
+  - name: MANUAL_DISMANTLE_THIS_SESSION
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/item-and-affix-model.md   # manualDismantleValue's final value
+    value: 1
+    unit: "essence per item picked up IN THE CURRENT SESSION"
+    notes: "Owner system 13. Applies ONLY to provenance=thisSession. Carried-over items go through the overflow accumulator at 0.005 even when manually dismantled - see manualDismantleValue and system 3 line 142. Getting this wrong (paying 1.0 for carried items) yields ~70.5 essence/day and a 1.7-day purchase, an order-of-magnitude Pillar 6 hole. Safe range 1-3; raising it only strengthens the active side."
+    added: 2026-12-07
+    revised: ""
+
+  - name: PURCHASE_COST
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/systems-index.md   # system 13 row
+    value: 120
+    unit: "essence per forgeSpec or forgeUpgrade"
+    notes: "Owner system 13. Calibrated in concept line 521: 11.37 days passive or 6 active sessions at this price. Safe range 60-360. NOTE: changing this does NOT change the 23x active/passive ratio - it scales both sides equally, so price is the SAFE knob and OVERFLOW_BATCH is the risky one. Concept line 68 wants the player to hesitate between spending now and saving for a better item, so a price so low there is no hesitation defeats the design."
+    added: 2026-12-07
+    revised: ""
+
+  - name: MAX_KBOOST
+    status: active
+    source: design/gdd/essence-and-dismantle.md
+    referenced_by:
+      - design/gdd/essence-and-dismantle.md
+      - design/gdd/systems-index.md   # system 13 row
+    value: 3
+    unit: "maximum kBoost increments per item"
+    notes: "Owner system 13. 3 because K_MAX tops out at 4, so even a common (K_MAX 1) reaches k cap 4 with three upgrades. Setting 0 deletes the upgrade sink entirely. When kBoost is already at this cap, forgeUpgrade must REJECT (kboost-capped) rather than charge for a no-op. Reaching k cap 4 never grants PEN - that stays bound to the original rarity."
+    added: 2026-12-07
+    revised: ""
+
+  - name: ROOM_COUNT
+    status: active
+    source: design/gdd/auto-explore-and-encounters.md
+    referenced_by:
+      - design/gdd/auto-explore-and-encounters.md
+      - design/gdd/systems-index.md   # system 10 row
+      - design/gdd/floor-and-boss-definitions.md   # rooms.count must equal this (E4 load rejection)
+    value: 20
+    unit: "rooms per floor (global constant, not per-floor)"
+    notes: "Owner system 10. GLOBAL, not a per-floor field: system 4's rooms.count must equal it or the floor is rejected at load (E4). Tuning it is an adjustment of the whole game's pace, not a floor's character. Safe range 12-32. With ROOM_S=110 the walk alone is 36.7 min, so this constant plus ROOM_S is the dominant term in floor time (91.7% of a 40 min floor, F2) - which is why Pillar 2's pacing is tuned HERE rather than by changing enemy hp."
+    added: 2026-12-04
+    revised: ""
+
+  - name: ROOM_S
+    status: active
+    source: design/gdd/auto-explore-and-encounters.md
+    referenced_by:
+      - design/gdd/auto-explore-and-encounters.md
+      - design/gdd/systems-index.md   # system 10 row
+    value: 110
+    unit: "seconds to walk one room (integer, system 4 R12)"
+    notes: "Owner system 10. Safe range 60-180. Integer seconds is a data-authoring rule, not a preference: at a 1 s tick, a fractional walk time compounds per room and the offline sim may never reach the boss (system 4 R12). This is the single cleanest lever on Pillar 2's absence pacing - raising it slows floor advance without touching combat balance."
+    added: 2026-12-04
+    revised: ""
+
+  - name: ENCOUNTER_COUNT
+    status: active
+    source: design/gdd/auto-explore-and-encounters.md
+    referenced_by:
+      - design/gdd/auto-explore-and-encounters.md
+      - design/gdd/systems-index.md   # system 10 row
+      - design/gdd/xp-and-levels.md   # (X4, pending) the rate that decides whether level_cap is ever reached
+      - design/gdd/debug-time-skip.md   # F2: capUtilization input
+    value: 10
+    unit: "encounters per floor (global constant)"
+    notes: "Owner system 10. Safe range 6-16. THE level_cap CALIBRATION KNOB: band 0 needs 7,600 cumulative XP, and hitting 80% of the cap across 5 floors needs 1,216 XP/floor = 122 XP per encounter at this value. If system 4 prices xpReward at system 7's literal '40 XP = one level', band 0 reaches only 26% of its cap and the cap never fires - system 7's primary risk. This constant is the lever that moves that ratio without touching XP_BASE."
+    added: 2026-12-04
+    revised: ""
+
+  - name: RNG_DOMAIN
+    status: active
+    source: design/gdd/counter-rng.md
+    referenced_by:
+      - design/gdd/counter-rng.md
+      - design/gdd/item-and-affix-model.md   # system 3's affixSeed comes from system 9's LOOT draws
+      - design/gdd/systems-index.md   # contract C-4 rng slice
+      - design/gdd/auto-explore-and-encounters.md   # ENCOUNTER = 2, R4's domain
+    value: 4
+    unit: "domains (GENERIC=0, LOOT=1, ENCOUNTER=2, CHEST=3)"
+    notes: "Owner system 2. A build-time closed set, deliberately not stored in the save - the save holds only {cursor}, the domain id is a code constant. Unique and contiguous from 0; a duplicate or a gap is a named load-time error, not a silently accepted table. Same shape as state-envelope's SLICE_KEYS closed set: 'not just whoever passes a value in'. Adding a domain means editing this table AND bumping the rng slice version; passing an unregistered id at runtime is 'unknown-rng-domain'. Registered here even though it is defined in one document because systems 9/10/11 name LOOT/ENCOUNTER/CHEST in their contract rows - if someone renumbers, this is the only cross-document place that can catch a consumer still passing the old number."
+    added: 2026-12-02
+    revised: ""
+
+  - name: "EnemyRow.xpReward"
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md   # owned there; demanded by system 7 R2
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md   # R3 field table: 9 fields -> 10
+      - design/gdd/xp-and-levels.md   # R2: the only XP source
+    value: "per-enemy, int >= 0"
+    unit: "XP (fed to grantXP as `gain`)"
+    notes: "OWNER SYSTEM 4, not 7: it is a new field on EnemyRow, so system 4's R3 field spec goes from 9 fields to 10 and its load-time validation must reject a negative or non-integer value. System 7 only reads it. This is the ONE data-shape change system 7 proposes, and it is registered here precisely because a field added by one GDD to another GDD's table is the kind of obligation that silently goes unimplemented. NOT derived from hp/armor: deriving it would delete the design freedom 'two enemies on the same floor are worth different XP' and would duplicate balance work system 4 already did. xpReward = 0 is LEGAL (a non-XP hazard enemy such as a stun trap) - only negative and non-integer are errors. Pricing rule (by hp? by band constant? by slot?) is deliberately UNSPECIFIED here and is OQ3 in system 7; it must be settled at system 4's re-review together with the three other X3 validations."
+    added: 2026-12-03
+    revised: ""
+
+  - name: RARITY_WEIGHTS
+    status: active
+    source: design/gdd/loot-and-auto-pickup.md
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/systems-index.md   # system 9 row
+    value: "[800000,180000,20000,68] / [500000,380000,110000,10000] / [250000,420000,280000,50000]"
+    unit: "integer weights per band, columns common/rare/epic/legendary"
+    notes: "Owner system 9. Sums: band 0 = 1,000,068 (not a round number - the 68 is deliberate), bands 1 and 2 = 1,000,000. band 0 legendary = 68/1,000,068 = 0.0068% ~ 1/14,707 items, or 0.14/day at 2,110 - roughly one a week. Derived shares used throughout the GDD: band 0 rare+ = 20.01% (422/day), rare = 18.0% (380/day), epic+ = 2.01% (42/day); band 1 legendary 1.0% (21/day); band 2 epic+ 33% and legendary 5.0% (105/day). UNRESOLVED CONFLICT (D7, 2026-12-04): band 0 emitting a full-shape legendary (k_max=4, PEN->900) contradicts system 3's OQ1 and system 4's F1, both of which say band 0 yields no PEN gear; system 3 explicitly assigned that OQ to system 9. Also D2: the GDD says a 0 weight is legal here, but system 2's weightedPick rejects any weight < 1."
+    added: 2026-12-04
+    revised: ""
+
+  - name: LOOT_BY_BAND
+    status: active
+    source: design/gdd/loot-and-auto-pickup.md
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/floor-and-boss-definitions.md   # R10 area: lootBand is what system 9 reads
+    value: "3 rows, one per lootBand; each { dropMultiplier }"
+    unit: "dropMultiplier is a RATIO: 1.0 / 1.25 / 1.5 (expected items per win)"
+    notes: "Owner SYSTEM 9 (decided 2026-12-04, D4/D5). Supersedes the concept's FloorDefinition.lootTable for this field: system 4's FloorDefinition is 12 fields and its AC45 asserts exactly those 12 with no extra keys, so lootTable has no home there. Keyed by lootBand (3 rows), not by floor (15) - the multiplier is a per-band depth scalar. dropMultiplier scales the THRESHOLD of a second item (nextUint32 mod 1000), never a fractional drop: expected value equals the ratio, actual count is 1 or 2. Upper bound 1.5 is load-bearing (E5): 3.0 would fill the 60-slot bag in ~14 min, shorter than the 5-15 min daily return. Values outside {1.0,1.25,1.5} are a load-time rejection. The GDD as authored states four different ranges for this same field (D5) - this entry is the single answer."
+    added: 2026-12-04
+    revised: ""
+
+  - name: FILTER_DEFAULT
+    status: active
+    source: design/gdd/loot-and-auto-pickup.md
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/systems-index.md   # system 9 row
+    value: "{ minRarity: 'rare', slots: empty, attrs: empty }"
+    unit: "player-state default (no home in the envelope yet - D8)"
+    notes: "Owner system 9. Chosen because common (band 0's 80%) has k=1 and therefore no shape to judge, while epic (band 0's 2.0%, 42/day) is too sparse to show the player anything. rare (band 0's 18.0%, ~380/day) is where the k<=2 'two useful items, pick one' moment most often occurs. Cost of the default: the player never sees 80% of drops - but that 80% is k=1, so nothing judgement-relevant is lost. D8 (2026-12-04): the GDD says this lives in the bag slice, but the envelope registers only items[] and capacity on bag; the field has no registered home."
+    added: 2026-12-04
+    revised: ""
+
+  - name: LOOT_DAILY_RATE
+    status: active
+    source: design/gdd/game-concept.md   # measured toy run, line 390
+    referenced_by:
+      - design/gdd/loot-and-auto-pickup.md
+      - design/gdd/item-and-affix-model.md   # steady-state 2,110 -> 10.55 essence/day (line 418)
+      - design/gdd/systems-index.md          # system 19 row
+    value: 2110
+    unit: "items per 24 h at dropMultiplier 1.0"
+    notes: "Measured in the concept's toy run (2,110 in 24 h; 14,774 in 7 days), NOT a design choice - it is the input that makes the bag cap necessary. Steady state = 2,110/day because the bag is already full; 2,050 (= 2,110 - 60) is day 0 only, when the first full bag absorbs 60. At 0.005/item the steady-state essence flow is therefore 10.55/day, not 10 - the item GDD corrected this on 2026-11-30 and systems-index and the concept still print the day-0 figure. The loot GDD must not restate a third number. Registered because changing it re-derives bag-fill time, essence flow and the '23x active-over-idle' claim all at once."
+    added: 2026-12-04
+    revised: ""
+
+  - name: FLOOR_COUNT
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/run-progression-stall-and-band-gate.md   # F1 terminus, F3 cap, R1 range
+      - design/gdd/debug-time-skip.md   # F3: FLOOR_COUNT sets the per-skip simulatedSeconds bound
+      - design/gdd/systems-index.md   # system 16 row
+    value: 15
+    unit: "floors (DERIVED = floorTable.length)"
+    notes: "Owner system 4. DERIVED, NOT an independent constant: FLOOR_COUNT = the row count of the FloorDefinition table (15 in the MVP, 100 in Alpha). System 16 must derive it from the injected floor table, never hardcode 15 - otherwise AC18 (Alpha 100 floors) cannot be tested without patching. Added 2026-12-07 (system 16 X7) because the registry and both system-16/system-4 GDDs were treating it as an independently published value that system 4 never actually exports."
+    added: 2026-12-07
+    revised: ""
+
+  - name: BOSS_FLOORS
+    status: active
+    source: design/gdd/floor-and-boss-definitions.md
+    referenced_by:
+      - design/gdd/floor-and-boss-definitions.md
+      - design/gdd/run-progression-stall-and-band-gate.md   # F3 bossChecks, R3/R4 check trigger
+      - design/gdd/systems-index.md   # system 16 row
+    value: "[5, 10, 15]"
+    unit: "floors (DERIVED = floors where bossId != null)"
+    notes: "Owner system 4. DERIVED, NOT an independent constant: BOSS_FLOORS = [f.floor for f in floorTable if f.bossId != null] (5/10/15 in the MVP; every 5th of 100 = 20 floors in Alpha). System 16 derives it from the injected table. Added 2026-12-07 (system 16 X7). FLOOR_MINUTES (40.0) is NOT registered here: it is system 10's floorTimeSec at its 20 s/battle anchor and exists only for system 16's F3 design-time accounting, never at runtime."
+    added: 2026-12-07
+    revised: ""
+
+  - name: BAG_CAPACITY
+    status: active
+    source: design/gdd/bag-cap.md
+    referenced_by:
+      - design/gdd/bag-cap.md
+      - design/gdd/state-envelope-and-migrations.md   # save_quota_ratio's bagSize has hard upper bound 60
+      - design/gdd/loot-and-auto-pickup.md            # E2/E3 overflow arithmetic assumes 60 slots
+      - design/gdd/essence-and-dismantle.md           # overflow throughput n = generated - 60
+      - design/gdd/systems-index.md                   # system 19 row
+    value: 60
+    unit: "items (slots)"
+    notes: "Owner system 19. THREE INDEPENDENT CONSTRAINTS NARROW TO THE SAME NUMBER, and only one of them is the save quota: (1) system 1's save_quota_ratio states 'bagSize <= 60 gives ratio < 1%' in its own acceptance criteria, so 60 is system 1's published threshold, not a bag-cap invention; (2) Pillar 6 - 60 is what makes one traversal overflow 187.5 - 60 = 127.5 items, which at OVERFLOW_BATCH 200 is 0.6375 essence per traversal; (3) system 13's 120-essence purchase price, which turns that flow into a number of traversals. DO NOT JUSTIFY RAISING IT WITH THE QUOTA: at capacity 120 the worst-case save is 120x124+282 = 15,162 chars = 0.289% of the 5,242,880 quota, still safe, so the quota cannot bound the value at all. The real upper bound is player behaviour - at 120 the passive channel halves to 0.3375/traversal while manual dismantle stays at 1.0 x 60, which pushes the active/passive ratio from ~94x to ~178x and makes 'never dismantle, keep the bag full' correct. Safe range 30-120. The 0.147% figure quoted in bag-cap F3 is the worst case where all 60 items carry spec."
+    added: 2026-12-09
+    revised: ""
+
+  - name: NOTE_COUNT_PER_LEG
+    status: active
+    source: design/gdd/failure-diagnosis.md
+    referenced_by:
+      - design/gdd/failure-diagnosis.md
+    value: 1
+    unit: "notes per failed leg"
+    notes: "Owner system 17. User decision 2026-12-10, semantics revised 2026-12-11 (do not re-ask). NOT a balance knob - it is the system's definition: it counts HEADLINE note objects per failed leg. The value stays 1, but a leg's single note now reports the individually-sufficient cause plus a co-fault count, so the OQ3 cost recorded on 2026-12-10 is resolved: Boss 15's witness 30/50/8/21/52 is widened by BOTH penetration (+45) and corrosion (+15), each alone flips the leg, and the screen shows 'penetration ... 1 more mechanism alone would also pass'. Raising it to 2+ would still turn art bible state 4 (the only zero-motion state, 'reads like an instrument') into a table, and 0 would turn off mechanism attribution, failing the C-2 per-mechanism evidence contract."
+    added: 2026-12-10
+    revised: "2026-12-11 (co-fault count; no longer the larger-only limitation)"
+
+  - name: ATTRIBUTION_TOLERANCE
+    status: active
+    source: design/gdd/failure-diagnosis.md
+    referenced_by:
+      - design/gdd/failure-diagnosis.md
+    value: 0
+    unit: "absolute units (bit-exact)"
+    notes: "Owner system 17. The cross-check re-derives every leg with the same pure functions and compares against the upstream actual value with EXACT integer equality, before any output is produced. A tolerance above 0 would let two inconsistent implementations pass silently, which is the one thing the check exists to catch - every formula in this chain is integer arithmetic by system 4 F6's ruling, so a difference of 1 is an implementation divergence, not float noise. A mismatch THROWS DiagnosisMismatch and emits no diagnosis (never bends to upstream, never overwrites it)."
+    added: 2026-12-10
+    revised: "2026-12-11 (run deferred: boss legs only)"
+
+  - name: simulate
+    status: active
+    source: design/gdd/offline-simulation.md
+    referenced_by:
+      - design/gdd/offline-simulation.md
+      - design/gdd/systems-index.md   # system 18 row
+    variables:
+      - GameState
+      - elapsedSeconds
+    output_range: [0, 42000]
+    expression: "simulate(state: GameState, elapsedSeconds: int) -> { state': GameState, outcome: AbsenceOutcome } | null; ticks integer seconds (t=1..elapsedSeconds), each tick calling the C-3 chain in order 6 -> 8 -> 10 -> 11 -> 15 -> [17] -> 16 -> 9 -> [7] -> 19; terminates early when canWalk is false, the run is cleared, or time is exhausted"
+    notes: "Owner system 18. PURE: no Math.random, no Date.now, no GameState writes - every field of state' is returned BY an upstream pure function and only threaded through (C-4: 16 owns progression, 7 owns levels, 19 owns bag, 11 owns chests, 13 owns essence, 8 owns equip). Does NOT own the streak, the push cap, or resolution (systems-index C-3). LOOP BOUND 2026-12-10: the run is at most 15 floors x 2800 s = 42 000 ticks (11.67 h); a 168 h absence stops at floor-cap after 11.67 h and the other 156 h produce no ticks. A naive while(tick--) over 604 800 s is ANSWER-CORRECT BUT 14x SLOWER and no correctness test can catch it - only F4 can. Returns null (not an empty outcome) when the player disabled offline advance, so 21 can distinguish 'off' from 'advanced 0 seconds'. elapsedSeconds = 0 must NOT call resetAbsence: doing so on every relaunch inside the same second would zero checksThisAbsence and grant unlimited boss checks, bypassing Pillar 5's 5-loss streak."
+    added: 2026-12-10
+    revised: ""
+
+  - name: absentFloorTime
+    status: active
+    source: design/gdd/offline-simulation.md
+    referenced_by:
+      - design/gdd/offline-simulation.md
+    variables:
+      - floor
+      - battles
+    output_range: [2200, 2800]
+    expression: "floorTimeSec(floor) = ROOM_COUNT*ROOM_S + sum(ceil(battles[i].tMs/1000)) for i in 1..ENCOUNTER_COUNT; ROOM_COUNT=20, ROOM_S=110, ENCOUNTER_COUNT=10, tMs <= TIMEOUT_SEC*1000 = 60000"
+    notes: "Owner system 18 (the sum); components owned by 10 (rooms) and 6 (battle length). Range 2200 (ten permastunned encounters, 0 s each) to 2800 (ten encounters at the 60 s timeout). floorTimeSec is NOT a constant - it is input-dependent, so an offline driver that hardcodes 2400 will drift from the online loop on any floor with a timeout or a permastunned. Verified anchors 2026-12-10: 8 h / 2400 s = exactly 12 floors -> stops on floor 13 (time-expired); 8 h / 2800 s = 10 floors, 800 s left, roomsDone 7 -> floor 11; 12 h budget is 18 floors but FLOOR_COUNT = 15 binds first -> floor-cap."
+    added: 2026-12-10
+    revised: ""
+
+  - name: stopReasonFor
+    status: active
+    source: design/gdd/offline-simulation.md
+    referenced_by:
+      - design/gdd/offline-simulation.md
+      - design/gdd/run-progression-stall-and-band-gate.md   # 18 composes time-expired, 16 does not emit it
+    variables:
+      - progression
+      - submittedBuild
+      - elapsedUsed
+      - elapsedSeconds
+    output_range: [0, 5]
+    expression: "PRIORITY ORDER, first true wins: no-submitted-build (reached boss floor AND submittedBuild nothing) > floor-cap (cleared) > stalled (consecutiveBossLosses >= 5) > boss-lost (last check failed under threshold) > check-budget (checksThisAbsence >= 3) > time-expired (elapsedSeconds exhausted AND all five false)"
+    notes: "Owner system 18. 'time-expired' is the ONLY value this system composes itself - system 16 reads no clock (its AC24) and its five-value enum has no slot for it, so a time-limited absence that is still advancing would have to report 'none', which is a false report (16 R5/X5). Priority is not arbitrary: no-submitted-build must beat boss-lost or a new save is recorded as a loss it never made (8 E3: that is a puzzle, not a judgement); floor-cap beats everything because the player won; stalled beats boss-lost on the 5th loss because 'stuck' is more actionable after a long absence; time-expired is last because only then is the clock the real reason."
+    added: 2026-12-10
+    revised: ""
+
+  - name: absenceOutcome
+    status: active
+    source: design/gdd/offline-simulation.md
+    referenced_by:
+      - design/gdd/offline-simulation.md
+      - design/gdd/systems-index.md   # system 21 row consumes it
+    variables:
+      - floorsAdvanced
+      - floor
+      - roomsDone
+      - stopReason
+      - failedAxes
+      - essenceGained
+      - bagDelta
+      - overflowCount
+      - elapsedSeconds
+    output_range: [0, 9]
+    expression: "AbsenceOutcome = { floorsAdvanced: endFloor-startFloor, floor: 1..15, roomsDone: 0..20, stopReason: six-valued, failedAxes: {axes, gap} | null, essenceGained: >=0, bagDelta: 0..60, overflowCount: >=0, elapsedSeconds: actual simulated seconds }"
+    notes: "Owner system 18. ONE FLAT RECORD, NOT A COLLECTION - the return panel needs scalars (concept 588: essence, floors, failed axes), and per-floor history belongs to system 22's debug tool. roomsDone is NOT a save field (system 10 OQ5: the floor is the minimum save granularity); it is a one-shot reading for 21 and means ROOMS WALKED, not time progress - E6 records that a floor of ten timeouts leaves roomsDone 20 while hundreds of seconds are unaccounted for, so 21 must not render it as a lone progress bar. bagDelta + overflowCount MUST equal the drop count (19 F1: admitted + overflowed = 1 per item) - that conservation is AC20 and is the easiest thing to break by skipping an admit call. failedAxes takes this absence's last failure (R7), falling back to progression.lastFailureAxes only when stopReason = 'stalled' and no check failed this absence (R7a/X9)."
+    added: 2026-12-10
+    revised: ""
+
+  - name: MAX_ABSENCE_SEC
+    status: active
+    source: design/gdd/offline-simulation.md
+    referenced_by:
+      - design/gdd/offline-simulation.md
+      - design/gdd/save-persistence.md   # system 20 owns the clamp (18 E13: "clamping is 20's job")
+      - design/gdd/debug-time-skip.md   # F1/R3: 22 is a second caller and clamps to the same value
+    value: 604800
+    unit: seconds (168 h)
+    notes: "Owner system 18. The clamp the CALLER (system 20) applies before calling simulate; this system only declares the bound it needs. One week: longer has no mechanical meaning (F4 proves everything past 11.67 h is dead time) and the clamp also defends against a system clock that jumped to 2100. Safe range 86400-604800; below 11.67 h it would truncate a legitimate full-clear absence."
+    added: 2026-12-10
+    revised: ""
+
+  - name: TICK_GRANULARITY_SEC
+    status: active
+    source: design/gdd/offline-simulation.md
+    referenced_by:
+      - design/gdd/offline-simulation.md
+    value: 1
+    unit: "seconds per tick"
+    notes: "Owner system 18. NOT A KNOB - fixed at 1. System 11's CHEST_INTERVAL_S = 2160 only guarantees integer-second boundaries; any coarser tick forces the driver to reconcile floor boundaries against chest boundaries, and the seam of that reconciliation is where a chest is lost. The cost of 1 is loop count, and F4 proves the loop is bounded at 42 000 regardless."
+    added: 2026-12-10
+    revised: ""
+
+  - name: present
+    status: active
+    source: design/gdd/return-summary-panel.md
+    referenced_by:
+      - design/gdd/return-summary-panel.md
+      - design/gdd/systems-index.md   # system 21 row
+    variables:
+      - AbsenceOutcome
+      - queue
+    output_range: [0, 3]
+    expression: "present(outcome: AbsenceOutcome | null, queue: Chest[]) -> SummaryView; NO third diag parameter (scalar is outcome.failedAxes, per system 18's X16). At most 3 information rows (floor + stopReason sentence + elapsed / essence and optional bag row / axes + unit-bearing gap), then a sequence screen that calls openChest per chest in ARRAY order (queue is append-only; no createdAtSec field exists)"
+    notes: "Owner system 21. READS, NEVER RECOMPUTES (R1): floor, essenceGained, gap, bagDelta all come from upstream verbatim - the only computation is F1/F2 timing and F3 closing counts. The panel is an instrument, not a certificate: NO advice (anti-pillar 'the team can fight for itself, it cannot decide for itself'), NO comparison with the previous absence (Pillar 6), NO evaluation ('you got stronger' - art bible state 4). NO ITEM LIST (concept 625 / threshold 5). essence ALWAYS shown including 0; bagDelta only when > 0. Screen 1's essenceGained is COMBAT drops only (18 F5); chest-overflow essence is shown separately as screen 2's closing scalar (R5a/F3), never merged. stopReason's six values need six distinct sentences; the stalled/boss-lost sentences take STALL_THRESHOLD as an injected display value (tunable 3-8), never the literal 'five'. Diagnosis gap MUST carry its unit (17 F4). Revised 2026-12-14 after full review (dropped the stale diag arg, added SummaryView contract R1a, closing scalar R5a, elapsed/losses/rooms folded into row 1, BLOCKED markers for Chest.lootBand / consumeChests / absenceSettled reset)."
+    added: 2026-12-10
+    revised: "2026-12-14: dropped third diag param; SummaryView published; closing scalar added; array-order not createdAtSec"
+
+  - name: summaryView
+    status: active
+    source: design/gdd/return-summary-panel.md
+    referenced_by:
+      - design/gdd/return-summary-panel.md
+      - design/gdd/systems-index.md   # system 21 row
+    variables:
+      - AbsenceOutcome
+      - queue
+    output_range: [0, 3]
+    expression: "{ floor, stopSentence, elapsedLabel, essenceGained, bagDelta, bagRowVisible, diagnosisRow: { axes, axis, gap, unit, fromLastAbsence, renderedText } | null, primaryButton | null, closeButton, sequence: { poolCount, sequenceMs }, closingScalar: { openedCount, admittedCount, overflowedCount, essenceFromChests, renderedText } | null }"
+    notes: "Owner system 21 (R1a). The single 21<->25 contract; 25 is not designed, so this type is the only boundary. diagnosisRow is null when failedAxes is null (row omitted, not blanked). closeButton always exists so the empty-queue screen has an exit. fromLastAbsence distinguishes this-absence failure from 16's persisted lastFailureAxes (18's R7a) - without it the panel prints 'failed' on a night with no attempt (X10)."
+    added: 2026-12-14
+    revised: ""
+
+  - name: chestSequenceMs
+    status: active
+    source: design/gdd/return-summary-panel.md
+    referenced_by:
+      - design/gdd/return-summary-panel.md
+    variables:
+      - n
+    output_range: [0, 6000]
+    expression: "n=0 -> sequenceMs=0, perChestMs=0 (E1, no screen 2). n>=1: sequenceMs(n) = min(n*PER_CHEST_MS, SEQUENCE_CAP_MS); perChestMs(n) = floor(sequenceMs(n)/n); lastChestMs(n) = sequenceMs(n) - (n-1)*perChestMs(n). PER_CHEST_MS=450, SEQUENCE_CAP_MS=6000"
+    notes: "Owner system 21. The only timing choice in the system, and the only place 21 does arithmetic. Verified 2026-12-14: an 8 h absence yields exactly 13 chests (28800/2160 = 13 remainder 720 s) so 13*450 = 5850 ms - DELIBERATELY just under the 6000 cap. Compression BEGINS at n=14 = 8.4 h (14*2160 s); the cap is reached at n=30 = 18 h (30*2160 s), NOT 24 h. perChest 450 (n<=13) -> 428 (n=14) -> 206 (n=29, lastChev 232) -> 200 (n=30). The invariant holds over n-1 intervals: (n-1)*perChestMs + lastChestMs = sequenceMs (13*428+436=6000; 12*450+450=5850) - the OLD 'sum over n terms' form was false and is corrected. lastChestMs is the whole final interval, not a remainder. PER_CHEST_MS's safe ceiling is 461, NOT 500: 13*461=5993 (no compression), 13*462=6006 (first compression). The remainder goes to the LAST pool because it is at most n-1 ms."
+    added: 2026-12-10
+    revised: "2026-12-14: n=0 branch; corrected invariant to n-1 intervals; lastChestMs renamed; compression 8.4 h not 12 h; cap 18 h not 24 h"
+
+  - name: PER_CHEST_MS
+    status: active
+    source: design/gdd/return-summary-panel.md
+    referenced_by:
+      - design/gdd/return-summary-panel.md
+    value: 450
+    unit: milliseconds
+    notes: "Owner system 21. Safe range 300-461 (NOT 300-500). Compression of the normal 8 h absence (13 chests) begins at the first PER with 13*PER > 6000: 13*461=5993 stays uncompressed, 13*462=6006 compresses - so 461 is the max. Below 300 a 13-chest sequence finishes in 3.9 s and the ORDER - the whole point of art bible state 5 - stops being readable. Not a balance knob: it affects no drop, no value, no progression."
+    added: 2026-12-10
+    revised: "2026-12-14: safe upper bound corrected 500 -> 461 (500 was already compressing)"
+
+  - name: SEQUENCE_CAP_MS
+    status: active
+    source: design/gdd/return-summary-panel.md
+    referenced_by:
+      - design/gdd/return-summary-panel.md
+    value: 6000
+    unit: milliseconds
+    notes: "Owner system 21. Safe range 4000-10000. Derived, not measured: concept line 24 puts the daily return session at 5-15 minutes, so 6 s is about 2% of the shortest one. Above 10 s the sequence is out of proportion to a 5-minute session; below 4 s a 30-chest absence gives 133 ms per pool, which is not a sequence. OQ3 records that this is an argument, not a measurement, and that both this and PER_CHEST_MS are pure front-end constants that can be tuned without a release."
+    added: 2026-12-10
+    revised: ""
+
+  - name: saveGame
+    status: active
+    source: design/gdd/save-persistence.md
+    referenced_by:
+      - design/gdd/save-persistence.md
+      - design/gdd/systems-index.md   # system 20 row
+    variables:
+      - SliceMap
+      - savedAt
+    output_range: [0, 1]
+    expression: "save(slices, savedAt) -> {ok:true, chars} | {ok:false, reason:'invalid-savedAt'|'quota-exceeded'|'storage-unavailable'|EncodeReason, raw?}; builds meta={savedAt, gameBuild} BEFORE calling encode (encode is pure and cannot read a clock), writes via localStorage.setItem"
+    notes: "Owner system 20. It DRAWS NO BYTES ITSELF (R1): no JSON.stringify, no envelope construction, no migration - all of that is system 1's encode/load. System 20 does exactly the four things 1 cannot: read the clock, touch localStorage, catch exceptions, decide the message. savedAt must come from Math.floor(Date.now()/1000), never performance.now() (page-relative, meaningless across sessions). WRITE TIMING (R3): decision points only - submit, equip, stance, points, dismantle/purchase, panel close, chest sequence end, visibilitychange-hidden - and NEVER inside a tick or a 60 Hz loop (system 1: 'encode + setItem <= 2 ms p99, at most one save per player decision, no saving in the 60 Hz loop'). quota-exceeded and storage-unavailable are SEPARATE reasons on purpose: the first is fixable by deleting something, the second (Safari private mode, disabled storage, cross-origin iframe) is not - one shared message misleads half of the users it reaches. Quota risk comes NOT from this game's size (0.084% of quota at a full bag) but from same-origin competition - another tab on the dev server can fill the 5 MiB."
+    added: 2026-12-10
+    revised: ""
+
+  - name: loadGame
+    status: active
+    source: design/gdd/save-persistence.md
+    referenced_by:
+      - design/gdd/save-persistence.md
+      - design/gdd/systems-index.md
+    variables:
+      - bytes
+    output_range: [0, 3]
+    expression: "load() -> {ok:true, kind:'loaded'|'fresh'|'salvaged', state, lost?, raw?} | {ok:false, reason, raw, recovered, lost}; wraps getItem in try/catch (getItem itself can throw SecurityError), then delegates to system 1's load"
+    notes: "Owner system 20. Four outcomes, four paths (R7). loaded -> no message. fresh -> NO MESSAGE, because 'no bytes' and 'evicted by ITP' are indistinguishable from the bytes (system 1 C-4 marks this ambiguity in the type itself) and warning a first-time player would be a false alarm. salvaged -> enter the game but name the LOST SLICES in human terms, not 'save corrupted' (system 1 C-4: 20 must be able to say 'the bag could not be read, but your character is safe'). ok:false -> DO NOT enter the game, show the reason, and offer export FIRST (R8: export before the message, because a player may close the page while reading). getItem throwing SecurityError is treated as fresh so a browser setting never refuses to start the game - Pillar 1 says 'never die, only retreat', and a game that refuses to boot cannot even retreat."
+    added: 2026-12-10
+    revised: ""
+
+  - name: resolveAbsence
+    status: active
+    source: design/gdd/save-persistence.md
+    referenced_by:
+      - design/gdd/save-persistence.md
+      - design/gdd/offline-simulation.md   # 18 E13: clamping is 20's job
+      - design/gdd/bag-cap.md              # 19 X2: currentSessionId
+    variables:
+      - lastSeenAt
+      - now
+      - currentSessionId
+    output_range: [0, 604800]
+    expression: "absent = (lastSeen==0) ? 0 : max(0, now-lastSeen); newSession = (lastSeen==0) OR (absent > ABSENCE_THRESHOLD_SEC); elapsedFor18 = min(absent, MAX_ABSENCE_SEC); lastSeen' = max(lastSeen, now); currentSessionId' = fresh ? 1 : (newSession ? id+1 : id)"
+    notes: "Owner system 20. ABSENCE_THRESHOLD_SEC = 60 answers TWO questions with ONE number - whether to advance the session id and whether to run offline at all - and they MUST be the same number, or the game reaches a state where the session advanced but offline did not run (items priced carriedOver while time did not pass) or the reverse (a day of offline with every item priced as this-session, which gives away 19's 1.0 channel). lastSeen' uses max(), not assignment: the first draft wrote lastSeen = now, and Python caught that a 100 000 s clock rollback followed by 61 real seconds produced a FABRICATED 61-second absence. With the high-water mark, winding the system clock back yields nothing at all - same direction as Pillar 6. currentSessionId is +1 rather than a timestamp because a timestamp moves with the system clock and would make ids regress. fresh starts at 1, never 0: 0 is reserved for 'no session' and 19 compares with === precisely so that undefined == 0 cannot mark an old item as this-session."
+    added: 2026-12-10
+    revised: ""
+
+  - name: ABSENCE_THRESHOLD_SEC
+    status: active
+    source: design/gdd/save-persistence.md
+    referenced_by:
+      - design/gdd/save-persistence.md
+      - design/gdd/offline-simulation.md   # 18 R13 must use this same number
+      - design/gdd/debug-time-skip.md   # R4: 22 reads it to decide whether a skip rolls the session
+    value: 60
+    unit: seconds
+    notes: "Owner system 20, but SHARED with system 18 - this is the one constant two systems must agree on. Above it: new session id AND run offline. At or below it (>= compared with >, so exactly 60 does not count): neither. Safe range 30-300; at 300 an ordinary page refresh becomes a new session and produces a pointless 'you were gone 5 minutes, advanced 0 floors' panel, at 30 a slow network reload is misread as an absence. Not a balance knob in the usual sense - it is a session boundary that also happens to be the offline gate."
+    added: 2026-12-10
+    revised: ""
+
+  - name: EFFECTIVE_PEN_IN_WALL
+    status: active
+    source: design/gdd/failure-diagnosis.md
+    referenced_by:
+      - design/gdd/failure-diagnosis.md
+      - design/gdd/companion-and-stances.md   # R3 says disrupt cuts incoming PEN by 900 permille
+      - design/gdd/boss-build-check.md        # F4 does not consume enemyPenReduction
+    value: false
+    unit: "boolean"
+    notes: "Owner system 17, PENDING upstream ruling (X1 / OQ2). System 14's R3 says the disrupt stance cuts incomingPEN by 900 permille; system 15's F4 consumes only interceptPermille and enemyPeriodPermille. Measured: duel 36/42/9/10/64 vs Boss 5 with disrupt is 406 as 15 implements it, 364 as 14's R3 reads (42 damage apart, both pass). This system implements the wall AS 15 DOES (false) because the cross-check must match 15 bit-for-bit; flipping it to true before 15 changes would make every disrupt attempt at a PEN wall throw DiagnosisMismatch. Flipping it is a CONSEQUENCE of 15's ruling, never an independent choice. As of 2026-12-11 there is NO formula branch for true in this GDD - if 15 rules 'consume it', a formula must be authored here first."
+    added: 2026-12-10
+    revised: "2026-12-11 (noted: true has no formula yet)"
 #
 # constants:
 #   - name: gold_carry_limit
@@ -183,3 +1710,63 @@ constants: []
 #     unit: slots
 #     added: 2026-03-26
 #     revised: ""
+
+  - name: skipAbsence
+    status: active
+    source: design/gdd/debug-time-skip.md
+    referenced_by:
+      - design/gdd/debug-time-skip.md
+      - design/gdd/offline-simulation.md   # Interactions: listed as one of simulate's two callers
+    value: "skipAbsence(state, seconds, tuning, session) -> SkipResult"
+    output_range: [0, 604800]
+    expression: "elapsedSeconds = clamp(unitSeconds(unit) * n, 0, MAX_ABSENCE_SEC); simulate(state, elapsedSeconds, tuning); advance session; save()"
+    notes: "Owner system 22. NOT a game rule: it calls system 18's simulate and system 20's save(), and contains no advancement logic of its own (22's R1/R2). Its only architectural job is to prove simulate's input contract serves more than the boot path. Two invariants bind it: elapsedSeconds is clamped BEFORE the call (R3), and one call advances currentSessionId by AT MOST one (R4) because each skip is semantically one absence. It never reads Date.now - the anchor is session.lastSeenAt + elapsedSeconds - so a system clock change cannot fabricate an absence. Returns SkipResult, which carries saved:boolean and refused:null | 'save-failed' | 'self-check-failed'; a refused skip commits nothing. NOT a player feature: design/ux/return-summary.md:105 makes the absence summary a developer tool."
+    added: 2026-12-12
+    revised: ""
+
+  - name: skipSeconds
+    status: active
+    source: design/gdd/debug-time-skip.md
+    referenced_by:
+      - design/gdd/debug-time-skip.md
+    value: "clamp(unitSeconds(unit) * n, 0, MAX_ABSENCE_SEC)"
+    output_range: [0, 604800]
+    expression: "unitSeconds: s=1, m=60, h=3600, d=86400"
+    notes: "Owner system 22, formula F1. Distinct from simulatedSeconds (F3): skipSeconds is what the caller asked for, simulatedSeconds is what 18 actually ran, and the panel must show both. On a floor-1 save they differ above ~11.67 h because the road (FLOOR_COUNT x floorTimeSecMax) runs out before the time does - displaying only skipSeconds produces a curve labelled with a duration that was never simulated. clamped:true is returned only when the REQUEST exceeds MAX_ABSENCE_SEC; skip(7,'d') = 604800 exactly equals the bound and is NOT clamped."
+    added: 2026-12-12
+    revised: ""
+
+  - name: capUtilization
+    status: active
+    source: design/gdd/debug-time-skip.md
+    referenced_by:
+      - design/gdd/debug-time-skip.md
+      - design/gdd/xp-and-levels.md   # 7 OQ3 / registry note on ENCOUNTER_COUNT: the criterion this measures
+    value: "(ENCOUNTER_COUNT * FLOORS_PER_BAND * xpReward) / bandXpCost(band)"
+    output_range: [0, 2]
+    expression: "bandXpCost: band0=7600, band1=9800, band2=13800"
+    notes: "Owner system 22, formula F2. Target 0.70-0.90 (concept line 563, system 7's registry note). Measured 2026-12-12 with pinned literals (ENCOUNTER_COUNT=10, FLOORS_PER_BAND=5 => 50 encounters/band): xpReward=40 gives 26.3%/20.4%/14.5% - the cap never fires in play, which is system 7's PRIMARY RISK realized; xpReward=122 gives 80.3%/62.2%/44.2%; 157 gives 103%/80.1%/56.9%; 221 gives 145%/113%/80.1%. CONCLUSION: no single global xpReward puts all three bands inside 70-90%, because bandXpCost grows 29-41% per band while the encounter count is constant. Fixing it needs xpReward to grow with band (system 4) or ENCOUNTER_COUNT to grow with band (system 10) - that is 22's OQ3. This formula is the criterion; 22 does NOT decide the curve."
+    added: 2026-12-12
+    revised: ""
+
+  - name: DEBUG_PARAM
+    status: active
+    source: design/gdd/debug-time-skip.md
+    referenced_by:
+      - design/gdd/debug-time-skip.md
+    value: "debug"
+    unit: "URL parameter name (?debug=1)"
+    notes: "Owner system 22. RUNTIME parameter, not compile-time stripping, and that is a ruling (22's X1, 2026-12-12): package.json's test:e2e and smoke are both 'yarn build:single && playwright test', so every e2e check runs against the PRODUCTION artifact - compile-time stripping would remove system 22 from its own acceptance tests. Shape follows the ?manual=1 precedent in src/hook.ts:48. Never tunable: the string appears in e2e checks, developer scripts and every AC; changing it silently voids them and a voided check reads as a pass. Companion: CHEAT_PARAM ('cheat'), which additionally exposes a player-side entry and is gated on import.meta.env.DEV - DEV builds only. NOTE: docs/engine-reference/web/ does NOT cover import.meta.env.DEV semantics, so that gate is a knowledge gap to measure at implementation, not a sourced fact (22's R8, AC24)."
+    added: 2026-12-12
+    revised: ""
+
+  - name: CHEAT_PARAM
+    status: active
+    source: design/gdd/debug-time-skip.md
+    referenced_by:
+      - design/gdd/debug-time-skip.md
+    value: "cheat"
+    unit: "URL parameter name (?cheat=1), DEV builds only"
+    notes: "Owner system 22. Takes effect only when import.meta.env.DEV is true (22's R8); in a production bundle ?cheat=1 does nothing because its condition is permanently false. What it exposes is UNRULED (22's OQ5): one reading puts it parallel to skip and outside R10's 'no post-skip correction' rule, the other keeps R10 covering everything and lets ?cheat=1 only relax duration. OQ5 recommends the second. CD-GDD-ALIGN 2026-12-12 raised this as its one concern: a player-facing time skip bypasses Pillar 5 (the 5-loss stop) and Pillar 6 (band-cap) simultaneously, so widening this parameter is a pillar decision, not a tooling one."
+    added: 2026-12-12
+    revised: ""

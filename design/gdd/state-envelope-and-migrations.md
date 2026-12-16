@@ -115,7 +115,11 @@
 | `equip` | `equipped`、`submittedBuild`（8 装配、12 加点、14 姿态共同决定的提交快照） | 8 equipment-and-statblock |
 | `bag` | `items[]`、`capacity` | 19 bag-cap（物品形状归 3） |
 | `essence` | `value`、`accumulator` | 13 essence-and-dismantle |
-| `progression` | `floor`、`consecutiveBossLosses`、`checksThisAbsence` | 16 run-progression |
+| `progression` | `floor`、`consecutiveBossLosses`、`checksThisAbsence`、`cleared` | 16 run-progression |
+
+> **`cleared` 是 2026-12-07 新增的第四字段（系统 16 的 X5）。** 它区分「已打赢 Boss 15、通关」与「到第 15 层、Boss 还没打」——两者在有 `cleared` 之前都是 `{floor: 15, …}`，系统 16 无法把 `floor-cap` 与「停在 15 层等 Boss」分开。它**取代**了原计划给 `lastBossId` 的位置（系统 16 证明 `lastBossId` 可从其余三字段推导，无需持久化，见 16 的 OQ3）。
+>
+> **对片版本的影响：`progression` 升到 `version: 2`，迁移是 `migrate: { 1: (raw) => ({ ...raw, cleared: false }) }`。** 旧存档（三字段）迁移后 `cleared = false` 是正确的默认——达到第 15 层但未通关与旧存档语义一致。`cleared` 的 `make()` 默认值同样是 `false`。这是片级 `version` 递增的用途本身（C-2：片版本独立于 `schemaVersion`），不需要动 `schemaVersion`，也不需要动 `SLICE_KEYS`（片键不变）。
 | `levels` | `level`、`xp`、`unspentPoints` | 7 xp-and-levels / 12 attribute-points |
 | `chests` | `queue`、`pending` | 11 chest-system |
 | `session` | `lastSeenAt` | 20 save-persistence |
@@ -537,3 +541,4 @@ The roundtrip_coverage formula is defined as:
 | 4 | **`meta.gameBuild` 的用途未定。** 目前只写不读。 | 若从不读取，它是死字段；若读取，需要"构建不匹配"处理规则。 | 本系统 | 写系统 20 或 32 时决定。 |
 | 5 | ~~注册表校验失败的表现未定义~~ **已定 2026-11-24：`createRegistry` 返回 `{ok:false, reason:"duplicate-slice-key"}`，由 `src/main.ts` 渲染可见诊断。** 模块加载抛异常会黑屏且无法从 `main.ts` 捕获，因此放弃。 | — | 本系统 | 已关闭。 |
 | 6 | **`CURRENT` 单调性是部署约束，但没有机制强制。** 一次把 `CURRENT` 调低的回滚会锁死全场玩家。 | 需要发布流程约束（回滚必须前进式或带降版 shim），属于 CI/发布，不属于本系统代码。 | devops + 本系统 | Stage A 写发布流程时落地。 |
+| 7 | **`progression` 片升版本（三 → 四字段，`cleared`）已定，但片注册表（`make`/`parse`/`migrate: { 1: … }`）尚未在代码中落地。** 这属于系统 16 的 X5，2026-12-07 由系统 16 复审提出并确认；迁移逻辑简单（补 `cleared: false`），但片注册表代码是系统 1 的实现，需与本系统的其他片一并写。 | 若遗漏，旧存档读到第 15 层会误判通关（`cleared` 缺失时不得按 `floor>=15` 推断）。 | 本系统（实现期） | 写 `progression` 片注册表时一并落地，不早于系统 16 的最终 `Approved`。 |
