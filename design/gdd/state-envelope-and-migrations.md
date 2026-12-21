@@ -1,6 +1,6 @@
 # State Envelope & Migrations
 
-> **Status**: In Design
+> **Status**: Designed (header normalised 2026-12-21)
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-11-24
 > **Last Verified**: 2026-11-24

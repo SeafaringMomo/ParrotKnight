@@ -1,6 +1,6 @@
 # Debug Time-Skip
 
-> **Status**: In Design
+> **Status**: Designed (header normalised 2026-12-21)
 > **Author**: user + Claude Code Game Studios
 > **Last Updated**: 2026-12-12
 > **Last Verified**: 2026-12-12

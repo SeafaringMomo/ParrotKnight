@@ -525,9 +525,11 @@ Phone portrait (380–430 px)
 
 ## Accessibility
 
-**This project's committed tier is Standard** (`design/accessibility-requirements.md`, **Status: Committed**, 2026-12-16). This section records **how this screen meets that tier**, and what remains unverified.
+**⚠ This project has no accessibility requirements file.** `design/accessibility-requirements.md` was written and committed to a **Standard** tier, but was **deleted on 2026-12-21** (user ruling). **There is therefore no committed tier for this screen to be checked against** — this section is a **self-check**, not a verification against a commitment.
 
-### Met (against the Standard tier)
+The self-check below remains valid (it is this screen's own design and measured values); only the tier commitment is gone.
+
+### Self-check (against the art bible's fixed specs)
 
 | Item | Status | Evidence |
 |---|---|---|
@@ -535,7 +537,7 @@ Phone portrait (380–430 px)
 | **Minimum text size** | ✅ | This screen's minimum is 16 px (body), **no 12–14 px operable content**; art bible §7.1 |
 | **Contrast** | ✅ | Bone white 14.29:1, secondary 6.99:1, fail red 6.36:1, amber 8.86:1 — all ≥ WCAG AA 4.5:1 |
 | **Focus-ring contrast** | ✅ Fixed | **Colour derived from the surface**: bone white 14.29:1 on slate / void 8.86:1 on amber (the old fixed bone white on amber was only 1.61:1, below 1.4.11's 3:1) |
-| **Not colour-dependent (colourblind-mode equivalent)** | ✅ | The diagnosis line has the `✕` icon (geometry) + leading grouping; **red is not the sole signal** (§4.6). This is the **formal deviation** the accessibility file records — meeting Standard's "at least one colourblind mode" via non-colour channels |
+| **Not colour-dependent** | ✅ | The diagnosis line has the `✕` icon (geometry) + leading grouping; **red is not the sole signal** (art bible §4.6) |
 | **Keyboard-only usable** | ✅ Spec met | See the checklist above; Tab + Enter/Space + Esc |
 | **Reduced motion** | ✅ Spec met | `prefers-reduced-motion` → remove the transition, keep the sequence (see Transitions) |
 | **No un-warned flashing** | ✅ | Screen 1 is zero motion; screen 2 does not flash (pools are sustained luminance, not pulses) |
@@ -566,7 +568,7 @@ Phone portrait (380–430 px)
 | **Screen-reader measured** | ❌ | The semantics above are design, not implementation validation; the project has no AT pipeline |
 | **Touch hardware measured** | ❌ | technical-preferences.md already records "not yet checked on hardware" |
 
-> **These are "cannot test", not "not tested"** — the DOM panel (system 25) does not exist yet. The accessibility file marks this class of status **⛔ Blocked**, consistent with this section. **AC-24 is met** (the tier is committed and this spec has been checked against it), but **implementation validation still waits on 25**.
+> **These are "cannot test", not "not tested"** — the DOM panel (system 25) does not exist yet. **AC-24 is therefore NOT ASSESSED** (no committed tier to check against); implementation validation still waits on 25.
 
 ---
 
@@ -618,7 +620,7 @@ Phone portrait (380–430 px)
 - [ ] **AC-21** The copy **does not contain** advice words ("suggest" / "should" / "need to"), comparison words ("better than last time" / "progress"), or evaluation words ("stronger" / "nice").
 - [ ] **AC-22** This screen **displays no item names or item list**.
 - [ ] **AC-23** Every interactive component on this screen cites an existing pattern name from `design/ux/interaction-patterns.md` (`primary-action`, `big-number-readout`, `status-sentence`, `ledger-row`, `diagnosis-line`, `light-pool-sequence`, `progress-count`, `focus-ring`, `focus-trap`, `escape-hierarchy`), with no "new patterns".
-- [ ] **AC-24** This screen meets the **Standard** tier committed in `design/accessibility-requirements.md`; that file exists and is marked **Committed** (2026-12-16).
+- [ ] **AC-24** An accessibility tier is defined in `design/accessibility-requirements.md` and this screen meets it. **That file was deleted on 2026-12-21 → this criterion is NOT ASSESSED.**
 - [ ] **AC-25** When `elapsedLabel` is non-null it **folds into the first row**; when null the segment is absent.
 - [ ] **AC-26** When `roomsDone ∈ (0,20)`, the first row folds to "floor N · room M"; `roomsDone` **does not stand alone as a progress bar**.
 - [ ] **AC-27** On multi-axis, the diagnosis line **names the axes without printing numbers**; when `fromLastAbsence == true` it reads "Last stopped at:" rather than "Not passed".

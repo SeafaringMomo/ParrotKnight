@@ -3,7 +3,7 @@
 > **English companion** to `floor-and-boss-definitions.md` (the canonical Chinese GDD).
 > Both files are kept in sync; the Chinese file is the source of record. Translated 2026-11-30; revised in step with the Chinese file on 2026-12-01.
 >
-> **Status**: In Design
+> **Status**: Designed (header normalised 2026-12-21)
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-01
 > **Last Verified**: 2026-12-01

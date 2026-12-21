@@ -537,17 +537,19 @@
 
 ## Accessibility
 
-**本项目已承诺的 tier 是 Standard**（`design/accessibility-requirements.md`，**Status: Committed**，2026-12-16）。本节写本屏**如何满足该 tier**，以及仍未验证的部分。
+**⚠ 本项目的无障碍要求文件不存在。** `design/accessibility-requirements.md` 曾被写入并承诺 **Standard** tier，但已于 2026-12-21 删除（用户裁定）。**因此本屏没有可对照的已承诺 tier**——本节是**自查**，不是对一个承诺的验证。
 
-### 已满足（对照 Standard tier）
+下面的自查内容仍然有效（它们是本屏自己的设计与实测值），只是**不再有 tier 承诺作为判据**。
+
+### 自查（按 art bible 已定的规格）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| **文本缩放 200%** | ⚠️ 规范满足，未实测 | 字号是 CSS px，浏览器缩放可作用于 DOM；**380 px + 200% = 190 CSS px 的换行需实测**（与无障碍文件 Test Plan 同一行） |
+| **文本缩放 200%** | ⚠️ 规范满足，未实测 | 字号是 CSS px，浏览器缩放可作用于 DOM；**380 px + 200% = 190 CSS px 的换行需实测** |
 | **最小字号** | ✅ | 本屏最小 16 px（正文），**无 12–14 px 的可操作内容**；art bible §7.1 |
 | **对比度** | ✅ | 骨白 14.29:1、次级 6.99:1、判红 6.36:1、琥珀 8.86:1 — 全部 ≥ WCAG AA 4.5:1 |
 | **焦点环对比度** | ✅ 已修 | **按底色取色**：板岩骨白 14.29:1 / 琥珀深底 8.86:1（旧稿的固定骨白在琥珀上只有 1.61:1，低于 1.4.11 的 3:1） |
-| **不依赖颜色（色盲模式等价）** | ✅ | 诊断行有 `✕` 图标（几何）+ 行首分组；**不靠红色单独传达**（§4.6）。这是无障碍文件记录的**形式偏离**——用非颜色通道满足 Standard 的「至少一个色盲模式」 |
+| **不依赖颜色** | ✅ | 诊断行有 `✕` 图标（几何）+ 行首分组；**不靠红色单独传达**（art bible §4.6） |
 | **纯键盘可用** | ✅ 规范满足 | 见上方 checklist；Tab + Enter/Space + Esc |
 | **减弱动效** | ✅ 规范满足 | `prefers-reduced-motion` → 去掉过渡，保留序列（见 Transitions） |
 | **无未警告的闪烁** | ✅ | 屏 1 零运动；屏 2 无闪烁（光池是持续亮度，不是脉冲） |
@@ -578,7 +580,7 @@
 | **屏幕阅读器实测** | ❌ | 上述语义是设计，不是实现验证；项目无 AT 管线 |
 | **触屏硬件实测** | ❌ | technical-preferences.md 已注明「not yet checked on hardware」 |
 
-> **这些是「测不了」而不是「没测」**——DOM 面板（系统 25）尚不存在。无障碍文件把这类状态标为 **⛔ 被阻塞**，与本节的记录一致。**AC-24 满足**（tier 已承诺且本屏规范对照过），但**实现验证仍待 25**。
+> **这些是「测不了」而不是「没测」**——DOM 面板（系统 25）尚不存在。**AC-24 因此是 NOT ASSESSED**（无已承诺 tier 可对照），实现验证仍待 25。
 
 ---
 
@@ -630,7 +632,7 @@
 - [ ] **AC-21** 文案中**不出现**建议词（「建议」「应该」「需要」）、比较词（「比上次」「进步」）、评价词（「变强」「不错」）。
 - [ ] **AC-22** 本屏**不显示**任何物品名或物品列表。
 - [ ] **AC-23** 本屏的每个交互组件都引用 `design/ux/interaction-patterns.md` 中已有的模式名（`primary-action`、`big-number-readout`、`status-sentence`、`ledger-row`、`diagnosis-line`、`light-pool-sequence`、`progress-count`、`focus-ring`、`focus-trap`、`escape-hierarchy`），无「新模式」。
-- [ ] **AC-24** 本屏满足 `design/accessibility-requirements.md` 承诺的 **Standard** tier；该文件已存在并标 **Committed**（2026-12-16）。
+- [ ] **AC-24** 无障碍 tier 已定义于 `design/accessibility-requirements.md`，且本屏满足该 tier。**该文件已于 2026-12-21 删除 → 本条 NOT ASSESSED。**
 - [ ] **AC-25** `elapsedLabel` 非 null 时**折入第一行**，`null` 时整段不出现。
 - [ ] **AC-26** `roomsDone ∈ (0,20)` 时第一行折成「第 N 层 · 第 M 间」；`roomsDone` **不单独作进度条**。
 - [ ] **AC-27** 多轴时诊断行**只点名轴、不印数字**；`fromLastAbsence == true` 时读「上次停在：」而非「未通过」。

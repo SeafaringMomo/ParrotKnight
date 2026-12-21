@@ -42,7 +42,7 @@
 
 | # | System Name | Category | Priority | Status | Design Doc | Depends On |
 |---|-------------|----------|----------|--------|------------|------------|
-| 1 | state-envelope-and-migrations | Persistence | MVP | Not Started | — | — |
+| 1 | state-envelope-and-migrations | Persistence | MVP | Designed | [state-envelope-and-migrations.md](state-envelope-and-migrations.md) | — |
 | 2 | counter-rng | Core | MVP | Designed | design/gdd/counter-rng.md | — |
 | 3 | item-and-affix-model | Economy | MVP | In Review | design/gdd/item-and-affix-model.md | attributes-and-derived-stats, counter-rng |
 | 4 | floor-and-boss-definitions | Core | MVP | In Review | design/gdd/floor-and-boss-definitions.md | — |
@@ -66,7 +66,7 @@
 | 22 | debug-time-skip | Meta | MVP | Designed | [debug-time-skip.md](debug-time-skip.md) | offline-simulation, save-persistence |
 | 23 | lantern-rendering | Core | Stage B | Not Started | — | floor-and-boss-definitions |
 | 24 | isometric-scene | Core | Stage B | Not Started | — | floor-and-boss-definitions, lantern-rendering |
-| 25 | vue-panels | UI | Stage B | Not Started | — | equipment-and-statblock, failure-diagnosis, return-summary-panel |
+| 25 | vue-panels | UI | Stage B | Designed | [vue-panels.md](vue-panels.md) | equipment-and-statblock, failure-diagnosis, return-summary-panel |
 | 26 | skill-tree | Progression | Alpha | Not Started | — | attribute-points-and-respec |
 | 27 | durability | Economy | Alpha | Not Started | — | essence-and-dismantle, item-and-affix-model |
 | 28 | crafting | Economy | Alpha | Not Started | — | durability, essence-and-dismantle, item-and-affix-model |
@@ -295,11 +295,11 @@ The DOM-free rule ("no `phaser`/`vue`/DOM imports in the rules module") is **an 
 | Metric | Count |
 |--------|-------|
 | Total systems identified | 32 |
-| Design docs started | 10 |
-| Design docs reviewed | 1 |
+| Design docs started | 22 |
+| Design docs reviewed | 7 |
 | Design docs approved | 0 |
 | MVP systems designed | 22 / 22 |
-| Stage B systems designed | 0 / 3 |
+| Stage B systems designed | 1 / 3 |
 | Vertical Slice systems designed | 0 / 2 |
 | Alpha systems designed | 0 / 4 |
 | Beta systems designed | 0 / 1 |

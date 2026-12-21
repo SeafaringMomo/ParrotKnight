@@ -1,6 +1,6 @@
 # Attributes & Derived Stats
 
-> **Status**: In Design (v2 — 2026-11-27 五属性改版)
+> **Status**: Designed (header normalised 2026-12-21)
 > **Author**: parakeet + Claude Code (design-system, design-review)
 > **Last Updated**: 2026-11-27
 > **Last Verified**: 2026-11-27

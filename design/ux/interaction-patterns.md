@@ -8,7 +8,7 @@
 > **UI Framework**: Vue 3.5.46 (DOM overlay; not yet wired — see `.claude/docs/technical-preferences.md`)
 > **Related Documents**:
 > - `design/art/art-bible.md` — visual standards (colours, typography, iconography, motion)
-> - `design/accessibility-requirements.md` — the committed **Standard** tier
+> - `design/art/art-bible.md` §4.5/§4.6/§7.1 — the accessible-by-construction specs this library leans on
 > - `design/ux/return-summary.md` — the project's only per-screen UX spec
 > - `design/gdd/systems-index.md` — which systems own a UI surface
 >
@@ -58,11 +58,12 @@ It serves three readers:
    bible says what amber is and why it is 8.86:1.
 2. **It does not set game data.** What a floor is, how essence accrues — those
    are GDDs. This library says how a large number is laid out and announced.
-3. **It does not restate the accessibility commitment.** The committed tier is
-   **Standard**, recorded in `design/accessibility-requirements.md`. This
-   library writes each pattern's *own* accessibility requirements, but the tier
-   itself lives there — and **where the two disagree, the accessibility file
-   wins**.
+3. **It does not restate an accessibility commitment.** **This project has no
+   accessibility requirements file** (it existed briefly and was deleted on
+   2026-12-21). This library writes each pattern's *own* accessibility
+   requirements, grounded in the art bible's measured specs (§4.5 contrast,
+   §4.6 colourblind backups, §7.1 type and motion). If a project-wide tier is
+   ever committed, it outranks the individual pattern notes.
 
 ### Why this library is small
 
@@ -408,9 +409,9 @@ colour is **derived from the surface it sits on**, not fixed.
 | Motion | None — the ring appears directly; no fade |
 | **Forbidden** | One fixed colour for every surface: bone white on amber is **1.61:1**, which is why this pattern exists |
 
-**Accessibility**: this is the landing point for the defect recorded in
-`design/accessibility-requirements.md` on 2026-12-14 (focus ring 1.61:1 on the
-amber button).
+**Accessibility**: this is the landing point for a defect found on 2026-12-14
+— the fixed bone-white ring is only **1.61:1** on the amber button, below WCAG
+1.4.11's 3:1. The fix is the background-derived ring specified above.
 
 **When to Use**: every focusable element.
 **When NOT to Use**: none — every focusable element needs one.
@@ -477,7 +478,7 @@ reads as the convention, and the convention is wrong here.
 ### Proposed Input Patterns (owned by screens not yet designed)
 
 > Each entry below records **scope and the constraints already committed** by a
-> GDD or by `design/accessibility-requirements.md`. It deliberately does **not**
+> GDD. It deliberately does **not**
 > give a full state table or animation values — those belong to the screen spec
 > that adopts the pattern. Writing them here would be designing system 25 from
 > the wrong document.
@@ -521,7 +522,7 @@ Voice is N/A (no voiced content).
 
 - **Committed constraints**: each bus independent; **at 0, scheduling must
   actually stop** — the current `tone()` only ramps gain and keeps oscillators
-  running (`design/accessibility-requirements.md`, Auditory section).
+  running (`src/main.ts`).
 - **Accessibility**: native `<input type="range">`; arrow-key stepping; the
   value announced as a percentage.
 
@@ -723,4 +724,4 @@ the record; this section does not repeat it.
 | **Where does the diagnosis screen (17) live — 21's screen or a separate screen?** `leg-readout` is `Proposed` against "17's diagnosis screen (via 25)", but 21's screen 1 shows a single `diagnosis-line`. The full per-leg readout may be a second screen | ux-designer | Before 25 | Unresolved |
 | **Can `gaps` be reduced before 25 starts?** Nine `Proposed` patterns are waiting on one undesigned system. Is a short 25 design pass cheaper than nine unknowns? | producer | Before Stage B | Unresolved |
 | **`focus-trap` over a Phaser canvas is NOT SOURCEABLE** — the engine reference does not cover focus interaction between a canvas and a DOM overlay | ui-programmer | At 25's implementation | Unresolved |
-| **Does the library need an English companion?** The project's standing rule is bilingual prose; this file is Chinese-only like `accessibility-requirements.md` | ux-designer | Before Pre-Production gate | Unresolved |
+| **Does the library need an English companion?** The project's standing rule is bilingual prose; this file is Chinese-only (as `accessibility-requirements.md` was, before its 2026-12-21 deletion) | ux-designer | Before Pre-Production gate | Unresolved |

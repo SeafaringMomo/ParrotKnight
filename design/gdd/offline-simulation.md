@@ -1,6 +1,6 @@
 # Offline Simulation
 
-> **Status**: In Design
+> **Status**: Designed (header normalised 2026-12-21)
 > **Author**: user + Claude (design-system)
 > **Last Updated**: 2026-12-10
 > **Last Verified**: 2026-12-10

@@ -1,6 +1,6 @@
 # 19 背包上限与溢出（bag-cap）
 
-> **Status**: In Design
+> **Status**: Designed (header normalised 2026-12-21)
 > **Author**: user + economy-designer（镜头）/ systems-designer（镜头）
 > **Last Updated**: 2026-12-09
 > **Last Verified**: 2026-12-09

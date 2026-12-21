@@ -914,6 +914,49 @@ formulas:
 # Required fields: name, status, source, referenced_by, value, unit, added
 
 constants:
+  - name: MIN_PUBLISH_MS
+    status: active
+    source: design/gdd/vue-panels.md
+    referenced_by:
+      - design/gdd/vue-panels.md   # F1 publish throttle; Tuning Knobs
+    value: 16
+    unit: "ms"
+    notes: "Owner system 25. One tick at 60 Hz; the publisher fires at most once per frame. Safe range 8-34. Too low publishes several times per frame (measurable stutter with 60 items); the max(frameMs, MIN_PUBLISH_MS) form means dropping below 30 fps simply follows the real frame rate rather than clamping."
+    added: 2026-12-21
+    revised: ""
+
+  - name: BREAKPOINT_PX
+    status: active
+    source: design/gdd/vue-panels.md
+    referenced_by:
+      - design/gdd/vue-panels.md   # F2 layout breakpoint (deliberately shared with 21's UX spec)
+    value: 768
+    unit: "CSS px"
+    notes: "Owner system 25. Desktop/phone divide, deliberately the same value 21's UX spec uses so the project has one breakpoint, not two. CONSTRAINED by the coupling invariant BREAKPOINT_PX >= 2*PAIR_MIN_COLUMN_PX + GUTTER_PX, currently an equality (768 = 2*372 + 24). Moving this alone makes side-by-side unreachable in the gap. Must be asserted in code (AC-10)."
+    added: 2026-12-21
+    revised: ""
+
+  - name: GUTTER_PX
+    status: active
+    source: design/gdd/vue-panels.md
+    referenced_by:
+      - design/gdd/vue-panels.md   # F3 pair-column formula; Tuning Knobs
+    value: 24
+    unit: "CSS px"
+    notes: "Owner system 25. Gap between the two side-by-side columns in the pair state. Safe range 16-32."
+    added: 2026-12-21
+    revised: ""
+
+  - name: PAIR_MIN_COLUMN_PX
+    status: active
+    source: design/gdd/vue-panels.md
+    referenced_by:
+      - design/gdd/vue-panels.md   # F3 feasibility assertion; Tuning Knobs coupling invariant; OQ7
+    value: 372
+    unit: "CSS px"
+    notes: "Owner system 25. Lowest workable column width for side-by-side: the width at which the comparison table's four fields (label + left value + right value + delta) still fit above the 14 px type floor. DERIVED, NOT MEASURED (OQ7) - does not hold until verified on real hardware. Also moves if art bible 7.3 conflict 1 (long-text line height/width) is ruled."
+    added: 2026-12-21
+    revised: ""
   - name: levelCap
     status: active
     source: design/gdd/floor-and-boss-definitions.md

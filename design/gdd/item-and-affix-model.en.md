@@ -3,7 +3,7 @@
 > **English companion** to `item-and-affix-model.md` (the canonical Chinese GDD).
 > Both files are kept in sync; the Chinese file is the source of record. Translated 2026-11-27.
 >
-> **Status**: In Design
+> **Status**: Designed (header normalised 2026-12-21)
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-11-27
 > **Last Verified**: 2026-11-27

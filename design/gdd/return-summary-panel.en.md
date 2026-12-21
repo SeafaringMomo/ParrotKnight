@@ -43,7 +43,7 @@ boot → 18.simulate() → [screen 1: summary] → player taps "Open" → [scree
 
 **It owns no verdict, only wording.** `stopReason`'s semantics belong to 16/18, the axes and gap to 17, essence to 13. **The only original thing this system has is the sentence** — and the sentence is the whole difficulty.
 
-> **⚠ Design prerequisite (verified 2026-12-14, recorded honestly).** This system is the **only MVP UI system designed before its UX/accessibility existed**. On 2026-12-11 `design/ux/return-summary.md` was written (type scale, focus order, touch sizes, screen-reader semantics), but **it is still `In Design`, not APPROVED**; `design/accessibility-requirements.md` **still does not exist**; `design/ux/interaction-patterns.md` does not exist either. **These are blocked criteria B1/B2/B4, not a disclaimer** — 21 may not be marked Done until that spec is APPROVED and the accessibility-tier file exists. `docs/engine-reference/web/modules/` not existing has no real bearing on a DOM panel (see "Missing prerequisites").
+> **⚠ Design prerequisite (verified 2026-12-14, recorded honestly).** This system is the **only MVP UI system designed before its UX/accessibility existed**. On 2026-12-11 `design/ux/return-summary.md` was written (type scale, focus order, touch sizes, screen-reader semantics), **Re-checked 2026-12-21**: the spec has advanced to `In Review` (B1–B6 applied), and `design/ux/interaction-patterns.md` **now exists** (2026-12-16); but `design/accessibility-requirements.md` was **deleted** (user ruling 2026-12-21), so **B2 and B4 remain open** — 21 may not be marked Done. `docs/engine-reference/web/modules/` not existing has no real bearing on a DOM panel (see "Missing prerequisites").
 
 ## Player Fantasy
 
@@ -732,7 +732,7 @@ The player cannot change `lootBand` during an absence (it is floor-derived), so 
 
 **This system was originally designed without a UX spec**: `design/ux/`, `design/accessibility-requirements.md`, `design/ux/interaction-patterns.md` did not exist; `docs/engine-reference/web/modules/` did not exist either.
 
-**→ 2026-12-11: the UX spec is written (`design/ux/return-summary.md`).** Type scale, focus order, touch sizes, screen-reader semantics are defined. **The close path in this GDD overrides the UX spec** (user ruling 2026-12-14: close → screen 2, see R7); the rest of the layout follows the UX spec. **The accessibility tier is still undefined** (`design/accessibility-requirements.md` does not exist), so B1/B2/B4 are still open — **21 may not be marked Done**.
+**→ 2026-12-11: the UX spec is written (`design/ux/return-summary.md`).** Type scale, focus order, touch sizes, screen-reader semantics are defined. **The close path in this GDD overrides the UX spec** (user ruling 2026-12-14: close → screen 2, see R7); the rest of the layout follows the UX spec. **2026-12-21: the spec is In Review and the pattern library exists; the accessibility file was deleted, so B2/B4 remain open** — 21 may not be marked Done.
 
 > **Engine/platform feasibility** (the old draft called it "unverified"): a DOM/Vue panel does not depend on `docs/engine-reference/web/modules/` (which does not exist, but a DOM overlay is a browser fact, not an engine API). **The real platform risk** is tooling: TypeScript 7 has no JS API, while the Vue SFC toolchain needs it (`docs/engine-reference/web/breaking-changes.md` recommends installing 6.0 and 7.0 side by side), and `tsconfig.json`'s `include:["src"]` / `types:["vite/client"]` do not type-check `.vue`. **This is 25's and the technical-director's concern, not 21's** — 21 is a pure function (R1/R10).
 
@@ -924,7 +924,7 @@ Concept line 69 "set auto-open to get a longer sequence" is self-contradictory. 
 
 **OQ5 — UX spec and accessibility: still incomplete (since 2026-12-11, re-checked 2026-12-14).**
 
-`design/ux/return-summary.md` is written, giving type scale, focus order, touch sizes, screen-reader semantics (`role="dialog"` + `aria-live`). **But it is `Status: In Design`, not APPROVED**; `design/accessibility-requirements.md` still **does not exist**; 200% zoom untested; screen reader unverified.
+`design/ux/return-summary.md` is written, giving type scale, focus order, touch sizes, screen-reader semantics (`role="dialog"` + `aria-live`). **It is `Status: In Review` (B1–B6 applied, awaiting re-review), not APPROVED**; the pattern library exists; the accessibility file was deleted 2026-12-21; 200% zoom untested; screen reader unverified.
 
 **So this is blocked criteria B1/B2/B4, not "partly satisfied".** 21's Done gate requires: that spec APPROVED + the accessibility-tier file exists.
 

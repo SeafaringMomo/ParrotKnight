@@ -43,7 +43,7 @@
 
 **它不拥有判定，只拥有措辞。** `stopReason` 的语义归 16/18，轴与差距的语义归 17，essence 的语义归 13。**本系统唯一原创的东西是句子**——而句子是这个系统全部的难度。
 
-> **⚠ 设计前置（2026-12-14 复核，如实记录）。** 本系统是 MVP 里**唯一先设计、后补 UX/无障碍**的 UI 系统。2026-12-11 `design/ux/return-summary.md` 已写好（字号阶、焦点顺序、触屏尺寸、屏幕阅读器语义），但**它仍是 `In Design`、未 APPROVED**；`design/accessibility-requirements.md` **仍不存在**；`design/ux/interaction-patterns.md` 也不存在。**这些是「阻断标准」B1/B2/B4，不是免责声明**——21 不得标记 Done，直到该规范 APPROVED 且无障碍 tier 文件存在。`docs/engine-reference/web/modules/` 的不存在对 DOM 面板无实质影响（见「缺失的前置」）。
+> **⚠ 设计前置（2026-12-14 复核，如实记录）。** 本系统是 MVP 里**唯一先设计、后补 UX/无障碍**的 UI 系统。2026-12-11 `design/ux/return-summary.md` 已写好（字号阶、焦点顺序、触屏尺寸、屏幕阅读器语义），**2026-12-21 复核**：该规范已推进到 `In Review`（B1–B6 已修），`design/ux/interaction-patterns.md` **已建立**（2026-12-16）；但 `design/accessibility-requirements.md` **被删除**（2026-12-21 用户裁定），所以 **B2、B4 仍未清**——21 不得标记 Done。`docs/engine-reference/web/modules/` 的不存在对 DOM 面板无实质影响（见「缺失的前置」）。
 
 ## Player Fantasy
 
@@ -732,7 +732,7 @@ closingScalar = {
 
 **本系统最初在没有 UX 规范的情况下设计**：`design/ux/`、`design/accessibility-requirements.md`、`design/ux/interaction-patterns.md` 曾都不存在；`docs/engine-reference/web/modules/` 也不存在。
 
-**→ 2026-12-11：UX 规范已写好（`design/ux/return-summary.md`）。** 字号阶、焦点顺序、触屏尺寸、屏幕阅读器语义已定义。**关闭路径本 GDD 覆盖了 UX 规范**（用户裁定 2026-12-14：关闭→屏 2，见 R7），其余布局以 UX 规范为准。**无障碍 tier 仍未定义**（`design/accessibility-requirements.md` 不存在），所以 B1/B2/B4 仍未清——**21 不得标记 Done**。
+**→ 2026-12-11：UX 规范已写好（`design/ux/return-summary.md`）。** 字号阶、焦点顺序、触屏尺寸、屏幕阅读器语义已定义。**关闭路径本 GDD 覆盖了 UX 规范**（用户裁定 2026-12-14：关闭→屏 2，见 R7），其余布局以 UX 规范为准。**2026-12-21：规范已到 In Review，模式库已建立；无障碍文件被删除，B2/B4 仍未清**——21 不得标记 Done。
 
 > **引擎/平台可行性**（旧稿称「未核对」）：DOM/Vue 面板不依赖 `docs/engine-reference/web/modules/`（它不存在，但 DOM 叠层是浏览器事实，不是引擎 API）。**真正的平台风险**是工具链：TypeScript 7 无 JS API，而 Vue SFC 工具链需要它（`docs/engine-reference/web/breaking-changes.md` 建议 6.0/7.0 双装），且 `tsconfig.json` 的 `include:["src"]` / `types:["vite/client"]` 不检查 `.vue`。**这是 25 与 technical-director 的事项，不是 21 的**——21 是纯函数（R1/R10）。
 
@@ -879,7 +879,7 @@ closingScalar = {
 
 | # | 条件 | 退出条件 |
 |---|---|---|
-| **B1** | 布局、间距、字号、焦点顺序由 `design/ux/return-summary.md` 定义 | `/ux-review` 把该规范推为 **APPROVED**（当前 In Design） |
+| **B1** | 布局、间距、字号、焦点顺序由 `design/ux/return-summary.md` 定义 | `/ux-review` 把该规范推为 **APPROVED**（当前 **In Review**，B1–B6 已修，待重跑评审） |
 | **B2** | 无障碍 tier 已定义于 `design/accessibility-requirements.md`，本屏满足它 | **该文件存在**（当前不存在）且 `/ux-design accessibility` 跑过 |
 | **B3** | 同一缺席不重复开箱（R11） | **X2**（20 的 `absenceSettled` 复位钩子）+ **X5b**（`consumeChests`）均落地 |
 | **B4** | 200% 缩放、屏幕阅读器实测 | 真机/AT 验证（项目无此管线，见 OQ5） |
