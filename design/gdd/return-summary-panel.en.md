@@ -115,7 +115,8 @@ interface SummaryView {
   floor: int;                          // outcome.floor, verbatim
   floorUnitLabel: string;              // "floor"
   stopSentence: string;                // one of R4's six; invalid value → raw string (E2)
-  elapsedLabel: string | null;          // "gone 8 hours", derived from outcome.elapsedUsed (18's UI constraint); whole segment absent when null
+  elapsedLabel: string | null;         // derived from outcome.elapsedUsed; the whole row is absent when null
+  cappedNote: string | null;           // D-3: one line when the absence exceeded IDLE_GAIN_CAP_SEC, else null
   essenceGained: int;                   // verbatim, including 0
   bagDelta: int;                        // verbatim; rendered only when > 0
   bagRowVisible: boolean;               // bagDelta > 0
@@ -142,6 +143,8 @@ interface SummaryView {
   } | null;
 }
 ```
+
+> **D-3's two-line split (2026-12-25).** An absence counts at most 6 hours toward progress (system 20's `IDLE_GAIN_CAP_SEC`). So when a player is away 10 hours, `elapsedLabel` must not say only "away 10 hours" — that makes the player think the other 4 hours were counted and then swallowed. `elapsedLabel` says the **counted** duration ("6 h counted"); `cappedNote` says the **difference** ("you were away 10 h; everything past 6 h does not count toward progress"). `cappedNote === null` iff `absent ≤ IDLE_GAIN_CAP_SEC`. Neither line is part of the diagnosis row (the diagnosis row speaks only of the failed axis).
 
 **Why this type must exist.** It is the only boundary between 21 and 25 (25 is undesigned); 25's engineer cannot start without a field list here. **Which is exactly why this system can be reviewed independently while `design/gdd/vue-panels.md` does not exist.**
 
@@ -322,11 +325,11 @@ It reads `AbsenceOutcome`, reads `chests.queue`. The opening's writes go through
 
 **R11 — The panel never shows the same absence twice.**
 
-`session.absenceSettled` (**already landed**, defined by system 20's R10/R11; **not "unlanded" as the old draft said**) is the criterion: set true and persisted after screen 2 ends (or screen 1 closes with an empty queue); the next boot that sees it true does not show the panel. **Otherwise the player reopening the game would repeatedly see the same absence's rewards** — and that also **re-opens the chests**: a second entry to screen 2 finds the queue empty, but if the queue has leftovers (R6's interrupted case) it would pay out twice.
+`session.absenceSettled` (**already landed**, defined by system 20's R10/R11; **not "unlanded" as the old draft said**) is the criterion: after screen 2 ends (or screen 1 closes with an empty queue) it is set true and persisted **through 20's `settleAbsence(session)`** (C-10/W-6: 21 does not assign directly); the next boot that sees it true does not show the panel. **Otherwise the player reopening the game would repeatedly see the same absence's rewards** — and that also **re-opens the chests**: a second entry to screen 2 finds the queue empty, but if the queue has leftovers (R6's interrupted case) it would pay out twice.
 
 > **The read mark is set when screen 2 ends (or the empty-queue screen 1 closes), not when screen 1 ends.** See E9: closing mid-way would lose unopened chests, so the mark cannot be set early. This matches 20's R11.
 
-> **〔BLOCKED: X2 reset hook missing〕** 20 never sets `absenceSettled` back to `false` when a new absence begins (repo-wide search: zero matches; 20's R4 only advances `currentSessionId`). **After the migration it stays `true` forever, so the panel never appears.** Fix: 20's R11 adds "new absence detected → `absenceSettled = false`". **This is 20's defect; 21 records and depends on it.**
+> **✅ X2 closed 2026-12-25.** System 20's `advanceSession(session, now)` (its R11b) sets `absenceSettled` back to `false` when it detects a new absence (`absent > ABSENCE_THRESHOLD_SEC`), and advances `currentSessionId`. **The panel no longer "never appears after migration".** 21 sets it true via `settleAbsence(session)` and 20 resets it to `false`; both go through 20's writers, and 21 never assigns.
 
 **R12 — The panel does not show an item list.**
 
@@ -360,7 +363,7 @@ Items are visible in **the bag** (25's panel) and **the light pools on the groun
 |---|---|---|---|
 | **18** offline-simulation | **hard** | all **10** `AbsenceOutcome` fields (floor/stopReason/essenceGained/bagDelta/failedAxes/elapsedUsed/roomsDone/lossesAtStop/floorsAdvanced/overflowCount); `null` semantics | ✅ 18 lists this system downstream; ⚠ missing the `axesFromLastAbsence` flag — see X10 |
 | **17** failure-diagnosis | **hard** | **only** `axes` / `axis` / `gap` / `unit` (not `notes`) | ✅ 17 line 655 already declares it |
-| **20** save-persistence | **hard** | `session.absenceSettled` (R11), `session.autoOpenChests` (E11) | ⚠ 20 lists this system downstream; ⚠ `absenceSettled` reset hook missing — see X2 |
+| **20** save-persistence | **hard** | `session.absenceSettled` (R11), `session.autoOpenChests` (E11) | ✅ 20 lists this system downstream; ✅ the `absenceSettled` reset hook is provided by 20's `advanceSession` (X2 closed 2026-12-25) |
 | **1** state-envelope | **soft** | no direct interface; if `Chest` gains a field it must go through its migration chain (via 11/20) | ⚠ indirect — see X5 / X5b |
 | **11** chest-system | **hard** | `openChest(chest, chest.lootBand, floor)`; `consumeChests(chests, n)` (**does not exist**); `chests.queue` shape | ⚠ see X3 / X5 / X5b / X6 |
 | **9** loot-and-auto-pickup | **hard (via 11, indirect)** | `openChest`'s internal `dropOne` product — **21 does not call 9 directly** | ✅ via 11 |
@@ -581,7 +584,7 @@ The player cannot change `lootBand` during an absence (it is floor-derived), so 
 |---|---|---|---|
 | **18** offline-simulation | **hard** | all **10** `AbsenceOutcome` fields; `null` semantics | ✅; ⚠ missing the `axesFromLastAbsence` boolean (X10) |
 | **17** failure-diagnosis | **hard** | **only** `axes` / `axis` / `gap` / `unit` (its F4 forbids reading `notes`) | ✅ 17 line 655 already declares it |
-| **20** save-persistence | **hard** | `session.absenceSettled`, `session.autoOpenChests` | ✅ designed; ⚠ `absenceSettled` reset hook missing (X2) |
+| **20** save-persistence | **hard** | `session.absenceSettled`, `session.autoOpenChests` | ✅ designed; ✅ the reset hook is in 20's `advanceSession` (X2 closed) |
 | **1** state-envelope | **soft** | no direct interface; `Chest` field additions must go through it (via 11/20) | ⚠ indirect (X5 / X5b) |
 | **11** chest-system | **hard** | `openChest(chest, chest.lootBand, floor)`; `consumeChests(chests, n)` (**does not exist**); `chests.queue` shape | ⚠ X3 / X5 / X5b / X6 |
 | **9** loot-and-auto-pickup | **hard (via 11, indirect)** | `openChest`'s internal `dropOne`; **21 does not call 9 directly** | ✅ |
@@ -742,11 +745,11 @@ The player cannot change `lootBand` during an absence (it is floor-derived), so 
 
 18 originally wrote "auto-open once at absence end", changed to "accumulate only; opening belongs to 21". **18's R8 / UI constraints / Group F ACs 24–26 / X8 / downstream table are already synced.** ✅ Bidirectionally consistent.
 
-**X2 — The "absence settled" mark: landed, but the reset hook is missing.**
+**X2 — The "absence settled" mark: landed, and the reset hook is now provided (closed 2026-12-25).**
 
-`session.absenceSettled` and `session.autoOpenChests` **both already exist in system 20** (save-persistence.md's R10, session slice v2, migration default `true`). **The old draft calling them "unlanded" was wrong** — they are landed. **What is missing is the reset**: nothing anywhere sets `absenceSettled` back to `false` when a new absence begins (20's R4 only advances `currentSessionId`), so after the migration it stays `true` forever and the panel never appears.
+`session.absenceSettled` and `session.autoOpenChests` **both already exist in system 20** (save-persistence.md R10, S slice v2, migration default `true`). The old draft's "not landed" was wrong — they landed. **What was missing was the reset**: nothing anywhere set `absenceSettled` back to `false` on a new absence (20's R4 only advanced `currentSessionId`), so after migration it stayed `true` forever and the panel could never appear.
 
-**Attribution**: system 20's R11 adds "new absence detected → `absenceSettled = false`". **21 reads it, sets it true only at the end, does not own the reset.**
+**✅ Fixed (C-10/W-6).** System 20 now has **`advanceSession(session, now)`** (its R11b): on a new absence (`absent > ABSENCE_THRESHOLD_SEC`) it sets `absenceSettled` back to `false` and advances `currentSessionId`. **21 sets it true via `settleAbsence(session)` and 20's `advanceSession` resets it to false; both directions go through 20's writers, 21 never assigns.** The panel no longer never-appears.
 
 **X3 — System 11 has two contradictory RNG models (found this session).**
 

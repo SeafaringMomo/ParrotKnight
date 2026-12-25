@@ -127,7 +127,7 @@ The correct shape has two phases:
 
    **The tail runs unconditionally** (2026-12-12, E17): "terminated because `canWalk` is false" is only **one** of R2's reasons; `floor-cap`, `no-submitted-build` and `time-expired` all reach step 8. **As long as `elapsedSeconds > 0`, the tail runs**, whatever the stop reason — otherwise a cleared 168 h absence would neither walk nor bank chests, violating 11's "nothing lost, nothing stolen".
 
-**F4 still holds**: the walking span ≤ 42,000 simulated seconds (at most 450 primitive calls); the tail schedules at most 30 chests (`CHEST_CAP`), needing no per-second idle. **The chest total is bounded only by `MAX_ABSENCE_SEC` and `CHEST_CAP = 30`, independent of `floor`.**
+**F4 still holds**: the walking span ≤ 42,000 simulated seconds (at most 450 primitive calls); the tail schedules at most 30 chests (`CHEST_CAP`), needing no per-second idle. **The chest total is bounded only by `IDLE_GAIN_CAP_SEC` (6 h, D-3) and `CHEST_CAP = 30`, independent of `floor`.** 6 h ÷ 2160 s = **10 chests**, so after D-3 chests can never reach the 30 cap (30 needs 18 h).
 
 **Why the order must be written**: because `allocEvent` advances `cursor` by **call order**, and `cursor` is a save field. **Two orders = two random streams = two saves.** The index C-3's **literal** chain is `6 → 8 → 10 → 11 → 15 → 16 → 9 → 19` (cross-system, at "one floor" granularity). This GDD adds **17** (after 15's loss, before 16's accounting) and **7** (after each encounter); 11 stays at position 4 on the chain (interleaved with combat in time order), just adding a "tail" after the wall (R2a). **17 and 7's positions are written by this system** (see X1); they are not in the index.
 
@@ -201,6 +201,8 @@ Continue ⟺  canWalk(progression) ∧ elapsedSeconds not used up ∧ NOT progre
 
 > **At most one loss per absence (user ruling 2026-12-11, Q1; aligned to 16 R3).** 16's R3 rules that "a failed Boss check **ends** this absence", so 18 **need not** and **must not** produce multiple losses per absence. `diagnose` (17) is therefore called **at most once per absence** (E12 and R11 are rewritten accordingly). The concept's "N = 2–3 checks per absence" refers to the **consecutive-pass** check budget (16's `checksThisAbsence`), a different axis from "how many losses" — this system's `loop` is honest only about the failure axis.
 
+
+
 **R7 — `AbsenceOutcome` is one flat record, not a collection.**
 
 ```ts
@@ -215,7 +217,7 @@ interface AbsenceOutcome {
   essenceGained: int;           # 13's cumulative output
   bagDelta: int;                # 19's admitted cumulative (combat drops only, not chests)
   overflowCount: int;           # 19's overflowed cumulative (combat drops only, not chests)
-  elapsedUsed: int;             # simulated seconds actually used (≤ input; named to match F3/F5)
+  elapsedUsed: int;             # simulated seconds actually used (≤ input; the input is already clamped by 20's IDLE_GAIN_CAP_SEC to ≤ 21600)
 }
 ```
 
@@ -245,7 +247,7 @@ It has **no** faucet of its own: no drops (9), no XP (7), **no chest opening** (
 
 **R9 — During an absence it only accumulates chests, scheduled in time order, with a tail after the wall; opening belongs to 21.**
 
-During an absence it **only accumulates** `chests.queue`. Accumulation is **on whole-second boundaries, in time order**, interleaved with combat (11 R8: one `allocEvent` per chest at birth, from the same `cursor`), so chests cannot be settled apart from the loop (that would change the cursor order and break parity, see R2a). After hitting the wall, the rest is batch-scheduled in a **tail** (no combat inserts into the cursor order there, so batch = per-second). **The chest total is bounded only by `MAX_ABSENCE_SEC` and `CHEST_CAP = 30`, independent of `floor`. This system does not open chests** (user ruling 2026-12-10, changed from "auto-open at end").
+During an absence it **only accumulates** `chests.queue`. Accumulation is **on whole-second boundaries, in time order**, interleaved with combat (11 R8: one `allocEvent` per chest at birth, from the same `cursor`), so chests cannot be settled apart from the loop (that would change the cursor order and break parity, see R2a). After hitting the wall, the rest is batch-scheduled in a **tail** (no combat inserts into the cursor order there, so batch = per-second). **The chest total is bounded only by `IDLE_GAIN_CAP_SEC` (6 h, D-3) and `CHEST_CAP = 30`, independent of `floor`.** 6 h ÷ 2160 s = **10 chests**, so after D-3 chests can never reach the 30 cap (30 needs 18 h). **This system does not open chests** (user ruling 2026-12-10, changed from "auto-open at end").
 
 **Why the change**: the art bible §2.3 state 5 (return/open settlement) carries its meaning via the **per-chest light-up order** — "the queue lights pool by pool, left to right, rarest last". If this system opened all chests at the absence's end, that sequence would be gone before the panel appears, leaving `AbsenceOutcome` with only two aggregates (`bagDelta` / `overflowCount`), and **the player would never see it**. The concept line 69 presupposes opening as a **visible sequence** ("in exchange for a longer opening sequence on return").
 
@@ -266,6 +268,23 @@ Within one absence `resolveBoss` loses at most once (16 R3), so `diagnose` is ca
 **R12 — This system does not advance what the "online" path does.**
 
 While the player watches the team walk online, this system **is not called** — the online loop calls the same batch itself. This system handles **absences** only. This determines its test shape: it must run a full absence in **an environment with no DOM and no tick rate**.
+
+**R13 — `BuildError` is thrown before the absence loop and caught by the startup path (C-9).**
+
+`resolveBoss` is called inside system 10's `advanceOneSecond`; a self-inconsistent build (missing or out-of-range `block.flat`) makes it throw `BuildError`. This system **validates the build before entering the absence loop and throws immediately if invalid**, so it never lands inside the loop. This is the same category as this system's handling of a corrupt save (E-series: invalid input, not an absence outcome), therefore **no seventh `stopReason` is introduced** and 21's six-value closed set is unchanged.
+
+```
+simulate(state, elapsedSeconds, tuning):
+    validate submittedBuild.block       # C-9: throw BuildError before the loop if invalid
+    ... absence loop ...
+```
+
+- The catcher is **`src/main.ts`'s startup path** (the caller at step 3 of 20's R13); it catches `BuildError`, does not run offline, and hands the message to 25 to show "the build in your save is self-contradictory, please resubmit". The online submit path is caught by the same `main.ts` submit handler.
+- 16 and 21 do **not** catch it.
+- 22's `skipAbsence` calls `simulate`, so it also throws; its existing `refused` mechanism does **not** cover this (`refused` is self-check and save failure), so 22's caller is likewise `main.ts`.
+
+> **C-9: before this, the exception had no catcher anywhere** — 15 throws it, 18's return type has no error branch, 20's boot contract had no error handling, 22's `SkipResult` has no error field — so a save with an out-of-range `block.flat` would escape the whole offline path with no `AbsenceOutcome`.
+
 
 ### States and Transitions
 
@@ -311,6 +330,8 @@ While the player watches the team walk online, this system **is not called** —
 | **21** return-summary-panel | the whole `AbsenceOutcome` (scalars); **and opens chests per chest from `chests.queue`, playing the light-up sequence** (after R9) |
 | **22** debug-time-skip | calls `simulate()` and shows `diagnoses[]` (0–1) |
 | **32** fastify-backend | recomputes the absence server-side (concept line 393: cross-device correctness needs server recompute) |
+
+**Caller (not a dependency, but it decides 18's input)**: **20** save-persistence — it clamps `elapsedFor18 = min(absent, IDLE_GAIN_CAP_SEC)`, calls `simulate` only when `absent > ABSENCE_THRESHOLD_SEC`, and supplies the `session` cumulative absence seconds as R2a's `elapsedSec` origin (X18). 18 does **not** depend on 20 (the index forbids 20 ← 18); it only declares these three input contracts.
 
 **What this system requires of upstream**:
 
@@ -626,7 +647,7 @@ The old R2 step 8 said "the loop terminated because `canWalk` is false but `elap
 
 **E13 — Absence longer than a week.**
 
-`elapsedSeconds`, if from a `Date.now()` difference, could be absurd (system clock jump, years offline). **Handling**: the caller (20) clamps to `MAX_ABSENCE_SEC = 604800` (168 h, one week); this system runs the clamped value.
+`elapsedSeconds`, if from a `Date.now()` difference, could be absurd (system clock jump, years offline). **Handling**: the caller (20) first clamps to `IDLE_GAIN_CAP_SEC = 21600` (6 h, D-3's gain bound); `MAX_ABSENCE_SEC = 604800` only guards against an abnormal clock jump. This system runs the clamped value.
 
 **Why a week**: longer has no mechanical meaning (F4 proves dead time after 11.67 h), and it guards against "the clock jumping to 2100". **Clamping is 20's responsibility; this system only declares the needed bound.**
 
@@ -723,9 +744,9 @@ If disabled in settings, this system **is not called** — **"disabled" is the c
 
 | Knob | Value | Owner | Safe range | Larger | Smaller |
 |---|---|---|---|---|---|
-| `MAX_ABSENCE_SEC` | **604800** (168 h) | **declared by this system / clamped by 20** | 86400 – 604800 | over a week has no mechanical meaning; clock-jump guard weakens | shorter than **14.17 h** truncates a legal full-clear absence (the 51,000 s at `TIMEOUT_SEC = 120`) |
+| `IDLE_GAIN_CAP_SEC` | **21600** (6 h) | **system 20** (D-3, 2026-12-25) | fixed at 21600 until Stage A calibration | waiting starts buying power and Pillar 6 fails | one return cannot reach Boss 10 and the sample falls back to 1 |
 | `TICK_GRANULARITY_SEC` | **1** | **this system** | fixed 1, **not tunable** | chest boundary missed (R3) | — |
-| `SimTuning.TIMEOUT_SEC` | **60** (system 6's safe range 20–120) | **owned by 6; injected by 18** | 20 – 120 | raises the per-floor and per-run bounds: F4's `maxSimSec` goes from 42,000 to **51,000** (14.17 h); above 120, `MAX_ABSENCE_SEC` truncates a legal full clear | combat too fast; the Boss build check loses discrimination (6's design surface) |
+| `SimTuning.TIMEOUT_SEC` | **60** (system 6's safe range 20–120) | **owned by 6; injected by 18** | 20 – 120 | raises the per-floor and per-run bounds: F4's `maxSimSec` goes from 42,000 to **51,000** (14.17 h); **6 h of `IDLE_GAIN_CAP_SEC` is far below both, so after D-3 `time-expired` almost always fires at 6 h** | combat too fast; the Boss build check loses discrimination (6's design surface) |
 
 **Why only two real knobs**: the absence's "shape" is fully decided by upstream constants — floor duration (10's `ROOM_COUNT`/`ROOM_S`), Boss count (16's `MAX_BOSS_CHECKS_PER_ABSENCE`), chest pace (11's `CHEST_INTERVAL_S`), drops (9's `lootBand`), XP (4's `levelCap`). **If this system carried an "absence multiplier" knob, it would become a second source of truth**, and C-3 wants exactly a single source.
 

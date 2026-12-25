@@ -133,7 +133,7 @@ BOSS_CHEST_RARITY = { 0: 'rare', 1: 'epic', 2: 'legendary' }
 | Mode | When it happens | Effect |
 |---|---|---|
 | **Manual** | Player clicks "open one" or "open all" | Opens in queue order; each chest produces per R4 |
-| **Auto** | The setting promised at concept lines 69 / 76 | Opens on accumulation; items go straight to the bag |
+| **Auto** | The user setting `session.autoOpenChests` (written by 25's settings panel through system 20's writer) | Opens on accumulation; items go straight to the bag |
 
 **Both modes must produce identical contents**: auto mode may not roll one set on accumulation and manual mode another. The mechanism is that opening happens at the same fixed tick position (see R8); the mode only decides **who triggers it**.
 
@@ -168,6 +168,21 @@ Chest = { eventId: uint32, tier: int }   # tier in {1,2,3} -> 1/2/3 items
 | boss failed | — | `pending` unchanged | no boss chest; **delay only, no deduction** |
 | player opens | manual or auto | chest leaves the collection | items produced per R4; `cursor` **unchanged** |
 | offline advance | `stepChests(elapsedSeconds)` | `queue` changes | same function as online; reads integer seconds only |
+
+**R9 — `accumulateChests` is the `chests` slice's only accumulation writer (N-5).**
+
+```ts
+accumulateChests(chests: ChestsSlice, cursor: uint32, dueCount: int, lootBand: int)
+  -> { chests: ChestsSlice, cursor: uint32, added: int }
+```
+
+`dueCount` is the **incremental** number of chests to add this call (the caller uses `scheduledChests` to get the cumulative entitlement and subtracts what is already scheduled, passing only the increment). For each new chest the function calls `allocEvent(cursor)` for an `eventId`, rolls `tier` by `CHEST_TIER_WEIGHTS`, appends to `queue`, and **stores `lootBand` on the chest** (system 21's X5: a chest accumulated in band 0 and opened back in band 2 must produce band-0 contents).
+
+- `dueCount = 0` → returns the same reference unchanged; `cursor` does not move.
+- At `CHEST_CAP` it **stops appending and does not allocate an `eventId`** (R1/R5: a discarded chest does not advance the cursor).
+- It reads no clock and no system 16 stall state; `lootBand` is passed in by the caller.
+
+> **Why this function must exist (N-5).** System 18's call chain writes `accumulateChests(chests, cursor, dueCount)` (`offline-simulation.md:99,123,127`), but this system only had `stepChests(elapsedSeconds)` — **neither the name nor the shape is the same thing**. `stepChests` takes "how many seconds elapsed", and cannot express the incremental semantics 18 needs ("add only these few chests"); 18 explicitly warns that feeding cumulative seconds every tick double-counts: `t=2160→1, 2161→2, 4320→4`. Division of labour: `scheduledChests` computes the entitlement, `accumulateChests` only appends the increment.
 
 **When `pending` clears**: after the boss chest is opened, `pending = null`; if the player leaves the floor with an unopened boss chest (clearing means leaving), the chest **persists** until opened — "once per floor" is a **production** constraint, not a **holding** constraint.
 
@@ -550,7 +565,7 @@ bossChest(lootBand) -> rarity
 | # | Document | Change | Status |
 |---|---|---|---|
 | **X1** | `game-concept.md` line 76 | "three chest tiers" gains its first definition: **by item count 1/2/3**, weights `[60,30,10]` | ✅ defined in this file |
-| **X2** | `state-envelope-and-migrations.md` line 120 | the `chests` slice must gain `autoOpen` (the auto-open setting promised at concept lines 69/76) alongside `queue`/`pending` | ❌ **not landed** |
+| **X2** | `state-envelope-and-migrations.md` line 120 | ~~the `chests` slice must gain `autoOpen`~~ **✅ closed 2026-12-25 (C-10): the setting lives in `session.autoOpenChests` (owned by 20, already in its v2 slice), and does NOT go in the `chests` slice.** This system only **reads** it, never writes it | ✅ closed |
 | **X3** | `loot-and-auto-pickup.md` R4 | that row still says `dropCount(floor) = floor.lootTable.dropMultiplier`, while D4 already ruled that `lootTable` does not exist and that system 9 owns `LOOT_BY_BAND[lootBand]`. **D4's decision never reached R4's body**; it only exists in Open Questions. | ❌ **not landed** (a pre-existing system 9 defect) |
 | **X4** | `loot-and-auto-pickup.md` AC8 | that AC still says "`dropOne` advances `cursor` 3 times", while D1 already ruled "one `allocEvent` + `index` 0/1/2". **This system's F3 follows D1's decision**, but system 9's body is unchanged. | ❌ **not landed** (a pre-existing system 9 defect) |
 
@@ -680,7 +695,7 @@ Each is independently verifiable by QA. **The literals below were calculated wit
 
 | # | Question | Blocks what | Answerable when |
 |---|---|---|---|
-| **OQ1** | **`autoOpen` has no home in the envelope.** The `chests` slice registers only `queue` and `pending` (X2). Concept lines 69/76 promise "auto or manual opening", but no field stores the setting. | whether R7's auto mode can be persisted | envelope edit (X2) |
+| **OQ1** | ~~`autoOpen` has no home in the envelope.~~ **✅ closed 2026-12-25 (C-10): `session.autoOpenChests` (a v2 slice field of system 20, default `true`).** This system reads it; the writer is 20's `setAutoOpenChests`, the UI is 25's settings panel. R7's auto mode is therefore persistable, and 21's screen 2 is no longer unreachable | ✅ closed |
 | **OQ2** | **The boss chest's item count is undefined.** This system fixes its **rarity** (F4) but not how many items it yields. "Better than a parallel chest" implies >= 2, but there is no basis for a number. | the boss chest's strength | Stage A, or decided with system 9 |
 | **OQ3** | **Is `BOSS_CHEST_RARITY`'s "one step above modal rarity" a construction rule or a post-hoc observation?** The current table (rare/epic/legendary) was derived from each band's modal tier. If system 9 retunes its weights at Stage A, this table must be recomputed — it needs an executable rule, not three hardcoded values. | maintainability when weights change | system 9 re-review |
 | **OQ4** | **`CHEST_TIER_WEIGHTS = [60,30,10]` has no basis.** It yields 1.5 items/chest, but nothing measured supports it. | mean items per chest and how present chests feel | Stage A |

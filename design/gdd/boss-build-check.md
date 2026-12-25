@@ -180,13 +180,17 @@ checks: [
 
 | 腿 | `actual` | `threshold` | `unit` | 判据 |
 |---|---|---|---|---|
-| `survival` | `taken(window)` | `playerMaxHp` | 伤害 | `actual < threshold` |
-| `ttk` | `netTTKms`（或 `∞`） | `resolveTimeoutSec × 1000` | 毫秒 | `actual ≤ threshold` |
-| `heal` | `bossHp × 1000 / netDpsPermille` 的符号 | `0` | — | 净输出 > 0 |
+| `survival` | `taken(window)` | `playerMaxHp` | `'damage'` | `actual < threshold` |
+| `ttk` | `netTTKms`（或 `'INFINITY'`） | `resolveTimeoutSec × 1000` | `'ms'` | `actual ≤ threshold` |
+| `heal` | `netDpsMilli`（净输出，可为负） | `0` | `'milli‰/s'` | `actual > threshold` |
+
+**`unit` 是机器码，不是中文标签（C-8，2026-12-25）。** 三个值是闭集 `'damage' | 'ms' | 'milli‰/s'`，由系统 17 的 `export type Unit` **同名同值**定义。系统 15 是**生产者**，17 是**消费者**，两者必须发同一套字符串——旧稿在这里发中文（`伤害`/`毫秒`/`毫‰/秒`），而 17 的 R10 逐位对拍与 AC39、系统 21 的格式化器全建立在那套机器码上，于是三者谁也接不上谁。**中文只活在散文里，不进数据。**
+
+> **`heal` 的 `actual` 是 `netDpsMilli`，不是一个符号（C-8）。** 旧稿写 `bossHp × 1000 / netDpsPermille` 的符号、`unit` 留空——但本文件的 F3、AC14–17 与 17 的 AC12（`heal.actual === -12916`）用的都是 `netDpsMilli`。一个符号既画不出诊断屏的「实际值」，也无法与 17 逐位对拍。**保留带符号的毫‰/秒整数，单位 `'milli‰/s'`。**
 
 **每条腿必须同时给出 `actual` 与 `threshold`**（用户裁定 2026-12-07）。这是索引第 29 行的硬要求：**15 签名里没有证据字段，17 就不存在**。
 
-> **`survival` 的 `actual` 是伤害，不是毫秒。** 系统 4 F6 已经踩过这个坑（`takenMs` 改名 `damageTaken`）。**本系统沿用「伤害」单位**，单位字段写死为 `伤害`，防止实现者把它塞进毫秒变量。
+> **`survival` 的 `actual` 是伤害，不是毫秒。** 系统 4 F6 已经踩过这个坑（`takenMs` 改名 `damageTaken`）。**本系统沿用「伤害」单位**，单位字段写死为 `'damage'`，防止实现者把它塞进毫秒变量。
 
 **R6 — 判定窗口按 `axis` 取，两处不同不是笔误。**
 
@@ -365,7 +369,7 @@ dealt(3000) = 3×12 + 2×10 = 56
 
 **`sustain` 那 4% 的差异全部来自这张表的第一行。** Boss 10 的净 TTK 就在几秒的量级，时间线还没收敛到摊平值，而 `netSwingPermille` 直接用了极限值。`endurance` 的窗口是整场超时（30 s+），已经收敛，所以 100%；`dual` 的窗口是 40 s，也基本收敛，所以 99%。
 
-**纯负例（tank 打 Boss 10）**：`final.POW 24 − armor 12 = 12` 每刀，`playerDps = 12000/834 = 14388 毫‰/s`，随从 `6666`，合计 `21054`；而 `healPerSec 120` = `120000` 毫‰/s。**净输出 −98946，恒不为正**，二分跑到上界仍未达标 → `killable = false`。
+**纯负例（tank 打 Boss 10）**：`final.POW 24 − armor 12 = 12` 每刀，`playerDps = 12000/834 = 14388 毫‰/s`，随从 `6666`，合计 `21054`；而 `healPerSec 120` = `120000` 毫‰/s。**净输出 −98946（`netDpsMilli`），恒不为正**，二分跑到上界仍未达标 → `killable = false`。
 
 **Boundaries:**
 
@@ -402,7 +406,7 @@ passed = netDpsMilli > 0
 | `bossDef.healPerSec` | int | 0–999 | 系统 4 | Boss 每秒回血 |
 | `netDpsMilli` | int | 负–正 | 计算 | 净值 |
 
-**Output Range:** `actual = netDpsMilli`，`threshold = 0`，单位 `毫‰/秒`。
+**Output Range:** `actual = netDpsMilli`，`threshold = 0`，`unit = 'milli‰/s'`。
 
 **Example:** `glass` 打 Boss 10（`POW 70, SPD 50, armor 12, healPerSec 120`）：
 
@@ -670,7 +674,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 它唯一与视觉有关的地方是**诊断屏需要的数据形状**（见 UI Requirements），而那是系统 17 / 25 的职责。本系统不画线、不播声音、不产生粒子。
 
-> **一条给 art 的约束（不是需求）。** 诊断屏要同时显示三条腿的「实际值 / 阈值」，所以本系统的 `checks[]` **必须带 `unit` 字段**（`伤害` / `毫秒` / `毫‰/秒`）。这条是为了让 UI 层不必猜单位——一个把 585 和 580 都渲染成「585」的屏是没有用的。
+> **一条给 art 的约束（不是需求）。** 诊断屏要同时显示三条腿的「实际值 / 阈值」，所以本系统的 `checks[]` **必须带 `unit` 字段**（机器码 `'damage'` / `'ms'` / `'milli‰/s'`；中文只在散文里）。这条是为了让 UI 层不必猜单位——一个把 585 和 580 都渲染成「585」的屏是没有用的。
 
 ## Game Feel
 
@@ -692,7 +696,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 1. **三条腿都要显示，失败的在前，但不隐藏通过的**——只显示失败会让玩家不知道哪条腿有富余
 2. **必须显示 `actual` 与 `threshold` 两个数**，不是只显示一个「差 27」
-3. **必须显示单位**（`伤害` / `毫秒` / `毫‰/秒`）——三个腿的单位不同，混着显示会误导
+3. **必须显示单位**（由 `unit` 机器码映射到本地化文案）——三个腿的单位不同，混着显示会误导
 4. **`INFINITY` 必须显示成「打不死」，不是一个大数字**
 
 **禁止的 UI 行为**：
@@ -841,7 +845,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 | **OQ2** | **系统 4 的 F6 三墙穷举（11,329 配装）是否算进了随从？** 系统 14 的 X3/OQ1 已提出同一个问题：`COMPANION_DAMAGE = 10` 让玩家 DPS 涨 74%。本系统用时间线模型，但**穷举结论本身是在旧模型上得出的**。是否需要按新模型重跑？ | Pillar 4 条 2 的证据 | 系统 4 复审时（**高优先**） |
 | **OQ3** | **姿态只在 20% / 2% / 7% 的配装上改变判定结果（B10 只有 2%）。** 这意味着「每个 Boss 正确姿态不同」在数值上很弱。是本系统的证据太诚实，还是系统 4 的 B10 存活腿本来就无约束力（系统 14 已记录 B10 的明确缺陷：`glass` 无姿态也能过）？ | Pillar 5 的姿态判断面 | Stage A |
 | **OQ4** | **`TTK_SEARCH_CAP_PERMILLE = 2000` 是否够用？** 若某个合法配装的净 TTK 超过超时的 2 倍，它会被判成 `INFINITY`（打不死），而实际上只是慢。需要实测最慢的合法配装。 | E11 的正确性 | Stage A |
-| **OQ5** | **`BuildError` 由谁捕获？** 本系统抛出，但系统 16（连败）和系统 21（结算屏）都调用它。若捕获方不同，E7 的「错误不是失败」会在某一处漏掉。 | 错误处理一致性 | 系统 16 / 21 设计时 |
+| **OQ5** | ~~`BuildError` 由谁捕获？~~ **✅ 已裁定 2026-12-25（C-9）：由 `src/main.ts` 的启动路径捕获，不是 18。** 离线路径上 `resolveBoss` 只在 10 的 `advanceOneSecond` 内被调；18 在缺席循环**之前**先校验配装，不合法就**立即抛 `BuildError`**（与它处理「损坏存档」同类：入参不合法，不是一次缺席的结局——见 18 的 E 系列）。`main.ts` 的启动路径接住它，把消息交给 25 显示「存档里的配装自相矛盾，请重新提交」。在线提交路径由同一个 `main.ts` 提交处理接住。**16 与 21 都不捕获**——它们拿到的永远是已判定或已具名化的结果。**不引入第七个 `stopReason`**：那会与 21 的 AC19 与 E2 冲突，而 18 已论证损坏档不该成为一个缺席结局。 | 错误处理一致性 | ✅ 已闭合 |
 | **OQ6** | **`points` 的合法性校验是否该在本系统？** R3 说本系统是唯一同时看见 `block` 与 `points` 的纯函数，但系统 12 的 OQ4 指出守恒律横跨两片、真正的检查点应在信封的 `parse`。本系统做的是**运行期兜底**，不是权威校验。权威归谁？ | 系统 12 的 OQ4 | 信封设计时 |
 
 **三个不是开放问题的结论**：

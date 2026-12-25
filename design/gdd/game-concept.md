@@ -214,6 +214,13 @@ The "and also" test: idle games usually auto-resolve everything; ARPGs usually d
 
 *Design test*: 争论"该不该让玩家刷过卡点"→ 不该。**"等更久"必须无效，否则天花板是回归频率的函数，不是判断的函数。**
 
+> **两条机制让这条支柱从宣言变成可执行（2026-12-25，C-13 与 D-3 裁定）。** 跨 GDD 评审证明：`level_cap` 封 XP、`lootBand` 封**可得形状的分布**、`CHEST_CAP` 封宝箱——**三者封的都是速率，不是累积概率**。而墙要的是**特定形状**，每抽独立同分布，`P(拿到答案)` 严格随**抽取次数**单调。所以「等三天」严格优于「等一天」，直到拿到那件形状为止。任何频率上限都修不了这一条。
+>
+> 1. **停滞之后不再有新战斗，因此不再有新抽取**（系统 9 的 R3b）：队伍连败 5 次、`canWalk = false` 之后，离线不再推进、不再发生战斗，所以**不再有任何新的常规掉落**。「多挂一天」在决定墙的那个维度上能买到的额外抽取次数**恰好是 0**。唯一的新形状来自 Boss 箱，而 Boss 箱要求玩家提交一份新答案。**这与「败北也掉」（概念第 161 行）不冲突**：卡住之前打得过的每一场照常掉落，那是「练一点」的来源；R3b 关的是卡住之后的新抽取。
+> 2. **离线收益封顶 6 小时**（系统 20 的 `IDLE_GAIN_CAP_SEC = 21600`）：缺席无论多长，最多推进 6 小时的进度（约 9 层，**不含 Boss 15**）。所以「回来得越晚」不再更好——6 小时之后的每一分钟都是死的。
+>
+> **这两条一起，把「回归频率」从强度的函数里删掉了。** 单靠 app 1，玩家仍可以靠「多抽几次普通掉落」碰运气；单靠 2，卡住之后仍可以靠刷有上限但不为零的掉落慢慢攒。两条都要，Pillar 6 才成立。
+
 > **This pillar exists because the concept was otherwise disproving its own hypothesis.** The party stalls at a boss; the stall is blocking, so the player must return to unpause it; each return brings 8–24 hours of loot and levels. **The player came back stronger whether or not they decided anything.** The ceiling was a function of *return cadence*, not *decision quality* — and an MVP built that way would have measured "players return" and reported it as "players judge." One number per band closes it.
 
 ### Anti-Pillars (What This Game Is NOT)

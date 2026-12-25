@@ -748,12 +748,25 @@ Repairs landed after the user ruled "start fixing". **Each was synced across the
 | **N-6** | Boot contract wrong arity | Now `simulate(state, elapsed, tuning)` (three args), the returned `state'` is kept, `present(outcome, queue)` (two args) | — |
 | **W-1** | `COMPANION_DAMAGE` 3 vs 10 | System 6's knob table now says **10** (system 14 already ruled it), no longer "temporary" | — |
 
-**Not done (needs a decision or spans three systems)**:
-- **N-5** — the three writer functions `advanceOneSecond`(10), `accumulateChests`(11), `applyOverflow`(13) still do not exist. **These are three new interfaces whose shape must be decided**, not guessed at the architecture stage.
-- **N-8** — the snapshot assembler (`GameState → SliceMap`) is still unowned. C-2's `compose` is its natural neighbour, but no GDD names it.
-- **N-9…N-17** — still in §3-B; most need cross-system negotiation.
-- **C-3/C-4/C-5/C-6/C-8/C-9/C-10** — the cross-review's remaining blockers, untouched (the `unit` vocabulary, `BuildError` catching, and the auto-open-chests UI owner each still need a ruling).
-- **`.en.md` sync** — 3 changed twins are being synced; `equipment-and-statblock`, `attributes-and-derived-stats`, `combat-resolution`, `state-envelope`, `counter-rng` **had no `.en.md` to begin with** (recorded by the cross-review).
+**Second repair round (2026-12-25, after the user's rulings)**:
+
+| # | Item | What was done |
+|---|---|---|
+| **C-8** | `checks[].unit` had two vocabularies | System 15 now emits machine codes `'damage'/'ms'/'milli‰/s'` (17 already defined them), and `heal.actual` changed from "a sign" to `netDpsMilli`. Chinese stays in prose only |
+| **N-9** | Two `grantXP` signatures | Unified on the five-argument form (7's F2); the three-argument shorthand is deleted |
+| **N-10** | `ilvl`/`floorIndex`, three domains | System 9's parameter renamed `floorIndex` → `floor` (global floor 1–15), no longer colliding with system 4's band-local 0–4; system 3 gained the `ilvl ∈ [1,100]` check so AC12's second half is executable |
+| **N-11** | `BossDef` lacked `stun`/`requiresAxis` | System 5's consumption list now reads the whole `BossDef` row; `requiresAxis` was a name that does not exist — `axis` carries it |
+| **N-5** | Three writer functions did not exist | Added `advanceOneSecond`(10), `accumulateChests`(11), `applyOverflow`(13) as named pure functions |
+| **C-9** | `BuildError` had no catcher | Ruled: caught by **`src/main.ts`'s startup path**; 18 validates and throws **before** the absence loop. **No seventh `stopReason`** — that would conflict with 21's AC19/E2, as 18 itself argued |
+| **C-10** | Auto-open chests had no UI owner | The toggle moved into **25's settings panel** → 20's `setAutoOpenChests` → 11 reads it. Also added three `session` writers to 20 (`settleAbsence`/`setAutoOpenChests`/`advanceSession`) so 21/22/25 stop assigning directly (W-6) |
+| **N-8** | No snapshot assembler | Named `snapshot(state, prev)` in 25's R1b, explicitly a **seam function** not a system, living in `src/game/snapshot.ts`, owned by `main.ts` |
+| **C-13/D-2** | Pillar 6 had no enforceable cap | **Mechanic changed**: 9's new R3b — once `canWalk = false` there are no new fights, hence no new draws. It does **not** conflict with "defeat also drops" (concept 161): defeat drops before the stall still land; R3b closes only the draws after it |
+| **D-3** | MVP thresholds could not falsify | **Idle gain capped at 6 hours** (`IDLE_GAIN_CAP_SEC = 21600`, system 20). ≈9 floors, reaching Boss 10 but not Boss 15, so one return cannot finish the content → sample of ≥ 2 returns |
+
+**Still not done**:
+- **N-12** (enemy field names `periodMs` vs `period`), **N-13** (`CombatEvent` undefined), **N-14** (`timeoutSec` unowned), **N-15** (`XP_BASE` 40 vs 122), **N-16** (`DiagnosisMismatch` unhandled), **N-17** (two duplicated constants) — each needs cross-system negotiation.
+- **C-3** (`applyOverflow` added, but the `filteredOut` channel still has no home), **C-4**, **C-5** (chest RNG ordinals), **C-6** (bag migration defaults).
+- **`.en.md`**: `game-concept`, `save-persistence`, `xp-and-levels`, `vue-panels`, `equipment-and-statblock`, `attributes-and-derived-stats`, `combat-resolution`, `state-envelope`, `counter-rng` have **no English version**.
 
 ## §6 Recommended Repair Order
 

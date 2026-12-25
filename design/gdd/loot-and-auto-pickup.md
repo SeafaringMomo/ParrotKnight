@@ -89,7 +89,7 @@ Pillar 6 说「刷一个卡住的层，边际强度为零」。它有两个执�
 **R1 — 掉落由战斗结算事件触发，每场一次判定；败北也掉。**
 
 ```
-onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)
+onCombatResult(seed, outcome, floor, lootBand, cursor, filter)
     -> { drops[], filteredOut, cursor }
 ```
 
@@ -104,7 +104,7 @@ onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)
 
 > **`retreat` 的产出不是 Pillar 6 的漏洞。** Pillar 6 的封顶由 `lootBand` 与 `levelCap` 执行，不由「败北扣光」执行。让失败有产出而强度仍有天花板，才是 Pillar 1 + 6 同时成立的形式。
 
-> **⚠ 稳态下 `retreat` 产出为空的已知边界（X12）。** 当 `stalled` 为真时系统 16 的 `canWalk = false`，离线不再战斗、也就没有 `retreat`。这条「败北有产出」只在**玩家仍在推进**时成立；卡死在墙前时 faucet 是关的。这不是本系统能修的，记入 X12（系统 16/18 的稳态问题）。
+> **✅ 稳态下 `retreat` 产出为空，现在是设计意图而非缺陷（X12 于 C-13 转正）。** 当 `stalled` 为真时 16 的 `canWalk = false`，离线不再战斗、也就没有 `retreat`——**这正是 R3b 要的**：卡住之后不再有新抽取。旧稿把它记成待修的稳态问题；C-13/D-2 裁定后它是 Pillar 6 的执行机制。玩家「练一点」的通道在**卡住之前**一直开着（R1 保留），卡住之后由 respec 与 Boss 箱承担。
 
 **R2 — 一个物品一个事件序号，固定三处取样。**
 
@@ -143,6 +143,35 @@ band 2: [250000, 420000, 280000, 50000]     common 25% · rare 42% · epic 28% �
 > **零权重不再出现。** 旧稿的边界表说「单档权重为 0 → 该档永不出现（合法）」，而系统 2 的 `weightedPick` 要求每项 ≥ 1，`[0,…]` 一律抛 `weights-invalid`。两者不能同时成立。现在**关掉一档 = 缩表**（band 0 的表长度为 2），系统 2 的校验一条都不需要改。
 
 > **band 1 出 epic 仍待裁（OQ6）。** 系统 3 的 OQ1 问的是「band 1 是否出史诗？建议只出普通/稀有」；系统 4 第 162 行引用它时写成了「band 0 只出普通/稀有」。两者对 band 0 一致，对 band 1 **不一致**。本稿保留 band 1 的 11% epic（因为 band 1 的护甲区间 8–16 把 PEN 的交叉点 12.5 装在正中，PEN 在 band 1 有赚有亏，正是系统 3 要的「情境性」），并把它记为 OQ6 而不是替系统 3 回答。
+
+**R3b — 停滞之后不再产生新的战斗，因此不再有新的抽取（C-13/D-2，2026-12-25）。**
+
+```
+onCombatResult(seed, outcome, floor, lootBand, cursor, filter):
+    if not canWalk(progression):        # 系统 16：连败 5 次后为 false
+        return { drops: [], filteredOut: 0, cursor }   # 不抽、不推进 cursor
+    ... 正常掉落（R1 的 win/retreat 判据不变）...
+```
+
+**队伍卡在墙前（`canWalk = false`）之后，本系统不再被调用去产生新的战斗掉落。** 不是降低概率，是**零新增抽取**。
+
+> **这条与「败北也掉」不冲突，而必须分清（R1 / 概念 161）。** 概念 161 要求「败北给 XP/掉落，按本层普通怪速率」，理由是不这么做卡关时玩家连「练一点」都做不到。**R3b 保留那一条**：卡住之前打得过的每一场（含 `retreat`）照常掉落，那正是玩家「练一点」的来源。R3b 关掉的是**卡住之后的**：`canWalk = false` 时离线不再推进、不再发生战斗，所以也就没有新的 `onCombatResult` 调用——**它不是把已有的败北掉落扣光，而是让「不再有新战斗」这件事在掉落侧保持一致**。
+>
+> 换句话说：R1 管「一场已经发生的战斗掉不掉」，R3b 管「卡住之后还发不发生战斗」。**两条各管一层，不重叠。** 这也让 §X12 记的稳态边界成为正式规则（旧稿把它记成「已知的坏边界」，现在是设计意图）。
+
+| 状态 | 常规掉落 | Boss 箱 | 含义 |
+|---|---|---|---|
+| 还在走（`canWalk = true`） | 正常 | 到达 Boss 层时 | 判断的素材来自进度 |
+| 卡在墙前（`canWalk = false`，连败 5） | **不再有新战斗** → 无新掉落（已发生的败北掉落照给） | 每次提交都能拿（`maySubmit` 不受限） | 唯一的新形状来自你的判断 |
+| 已通关（`cleared = true`） | 零 | — | 内容结束 |
+
+> **这是 Pillar 6「练不到答案」真正的落点（C-13）。** 此前所有封顶——`level_cap` 封 XP、`lootBand` 封可得形状的**分布**、`CHEST_CAP` 封宝箱——**封的都是速率，不是累积概率**。而墙要的是**特定形状**（设计自己的证人是 Boss 5 的 k=1 全 HP 普通装），每抽独立同分布，`P(拿到答案)` 严格随**抽取次数**单调。三天的缺席抽约三倍次数，分布不变，于是**回归越晚严格越好，直到拿到那件形状**。没有任何频率上限能修这个，因为频率上限只改变「每秒多少次」，不改变「抽到为止的总次数上界」。
+>
+> **「零」是唯一能修的数值。** 一旦卡住就完全不抽，「多挂一天」能买到的额外抽取次数**恰好是 0**。这让 Pillar 6 从「等更久收益更低」变成「等更久**在决定墙的那个维度上收益为零**」——后一句才是概念要的。
+>
+> **代价与它的正当性。** 卡住时玩家没有常规战利品，只有 XP（13 的溢出通道也随之停，因为溢出由掉落触发）。这是**有意的**：Pillar 1 说失败只付出时间与战利品，而这里付出的是「不再有白给的战利品」。玩家仍有两条路——免费 respec 改配装、Boss 箱给的新形状——两条都要求判断。
+
+> **为什么用 `canWalk` 而不是计一个「本 band 抽了多少次」。** 计数需要新存档字段，且「N 次」是个猜出来的数；而 `canWalk` 是系统 16 已有的判据（连败 5 次），它**本身就是「这个答案错了」的信号**。用已有的信号做门，比引入一个新计数器更不容易与 16 的连败语义冲突。
 
 **R4 — 每 band 一个相对倍率缩放掉落频率。**
 
@@ -265,7 +294,8 @@ bag 片：version 2 → 3
 |---|---|---|
 | **2** counter-rng | `allocEvent`、`nextUint32(ctx)`、`weightedPick(h, w)` | R2 的取样；F3 的阈值 |
 | **3** item-and-affix-model | `makeItem`、`deriveAffixes`、`slot(baseId)`、`RARITY_RANK`、`BASE_TABLE` | F2 生成；R5/R6 过滤判定 |
-| **4** floor-and-boss-definitions | `lootBand`、`floorIndex` | R3 权重表；F2 的 `ilvl` |
+| **4** floor-and-boss-definitions | `lootBand` | R3 权重表；F2 的 `ilvl` 用全局 `floor`，**不读系统 4 的 band 内 `floorIndex`** |
+| **16** run-progression-stall-and-band-gate | `canWalk(progression)` | R3b 的停滞门（C-13）：`canWalk === false` 时常规掉落为零 |
 
 **下游（4 个）**：
 
@@ -317,7 +347,7 @@ rollRarity(h, lootBand) -> rarity
 ### F2 — 掉落一件
 
 ```
-dropOne(seed, eventId, lootBand, floorIndex) -> Item
+dropOne(seed, eventId, lootBand, floor) -> Item
 
   rarity    = rollRarity(hash32(seed, RNG_DOMAIN.LOOT, eventId, 0), lootBand)
   slot      = SLOT[hash32(seed, RNG_DOMAIN.LOOT, eventId, 1) mod 3]     # ['weapon','armor','charm']
@@ -325,7 +355,7 @@ dropOne(seed, eventId, lootBand, floorIndex) -> Item
 
   basePool = BASE_TABLE[lootBand][slot]                  # 系统 3 的数据
   baseId   = basePool[affixSeed mod basePool.length]
-  return makeItem(baseId, rarity, floorIndex, affixSeed)  # spec 省略 = 按 seed 派生
+  return makeItem(baseId, rarity, floor, affixSeed)  # spec 省略 = 按 seed 派生
 ```
 
 **Variables:**
@@ -335,13 +365,13 @@ dropOne(seed, eventId, lootBand, floorIndex) -> Item
 | `seed` | uint32 | 0 … 2³²−1 | 存档 `meta` | 全部掉落采样的根（见「`seed` 的来历」） |
 | `eventId` | uint32 | 0 … 2³²−1 | 系统 2 `allocEvent` | 该物品的事件序号，也是抽取的 `subject` |
 | `lootBand` | int | 0 / 1 / 2 | 系统 4 | 决定权重与 base 池 |
-| `floorIndex` | int | 1 … 15 | 系统 4（**注意**：系统 4 自己的 `floorIndex` 是 band 内 0–4，见 AC12/OQ3） | 写进 `ilvl`；语义未定，暂取全局层号 |
+| `floor` | int | 1 … 15 | 调用方（全局层号） | 写进 `ilvl`（N-10 已定：**全局层号**，不是系统 4 的 band 内 `floorIndex`） |
 | `basePool` | `baseId[]` | 每 band 每部位非空 | 系统 3 | 该 band 该部位可用的 base 列表 |
 | `affixSeed` | uint32 | 0 … 2³²−1 | calculated | 系统 3 R9 要求的域 |
 | `Item` | — | — | `makeItem` | `{baseId, rarity, ilvl, affixSeed, spec?}` |
 
 **Output Range:** 一件合法 `Item`（无 `spec`）。
-**Example:** band 0、`floorIndex 3`、`affixSeed = 123456789`、`slot = 'weapon'`、`BASE_TABLE[0].weapon.length = 6` → `baseId = basePool[123456789 mod 6] = basePool[3]`。
+**Example:** band 0、`floor 3`、`affixSeed = 123456789`、`slot = 'weapon'`、`BASE_TABLE[0].weapon.length = 6` → `baseId = basePool[123456789 mod 6] = basePool[3]`。
 
 **Boundaries:**
 
@@ -358,8 +388,8 @@ dropOne(seed, eventId, lootBand, floorIndex) -> Item
 dropOne 只读 index 0/1/2；它从不读取 index 3
 dropOne 不推进任何 cursor（推进只由调用方的 allocEvent 发生）
 affixSeed ∈ [0, 2³²−1]
-item.ilvl === floorIndex
-同 (seed, eventId, lootBand, floorIndex) → 同 item（逐位）
+item.ilvl === floor          # floor 是全局层号 1–15，不是系统 4 的 band 内 floorIndex
+同 (seed, eventId, lootBand, floor) → 同 item（逐位）
 ```
 
 > **`seed` 的来历。** 旧稿的 `onCombatResult`/`dropOne` 都没有 `seed` 参数，而变量表也没有它——没有它掉落无法确定，也谈不上重放。`seed` 是**存档 `meta` 里的一个 uint32**（系统 2 的种子，系统 1 负责落盘）。它必须是显式参数而不是模块级全局，否则本系统不是纯函数。
@@ -377,7 +407,7 @@ item.ilvl === floorIndex
 dropCount(thr: 0..999, mult: {1.0,1.25,1.5}) -> 1 | 2
     return 1 + (thr < (mult − 1.0) × 1000 ? 1 : 0)
 
-onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)
+onCombatResult(seed, outcome, floor, lootBand, cursor, filter)
 
   if outcome ∉ {win, retreat}:  return { drops: [], filteredOut: 0, cursor }
   mult = LOOT_BY_BAND[lootBand].dropMultiplier          # {1.0, 1.25, 1.5}
@@ -389,7 +419,7 @@ onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)
   for i in 0..n−1:
       if i > 0: { eventId: e, nextCursor: c } = allocEvent(c)   # 第二件再分配一次
       else:     e = e0
-      x = dropOne(seed, e, lootBand, floorIndex)
+      x = dropOne(seed, e, lootBand, floor)
       if passesFilter(x, filter): drops.push(x) else filteredOut += 1
 
   return { drops, filteredOut, cursor: c }
@@ -605,7 +635,8 @@ passesFilter 不读 equipped、不读战斗结果、不读 clock
 |---|---|---|---|
 | **2** counter-rng | **硬** | `allocEvent`（返回 `{eventId, nextCursor}`）、`nextUint32(ctx)`、`weightedPick(h, w)`；`RNG_DOMAIN.LOOT = 1` | ✅ 系统 2 第 101 / 190 / 526 / 546 行已列本系统 |
 | **3** item-and-affix-model | **硬** | `makeItem`、`deriveAffixes`、`slot(baseId)`、`RARITY_RANK`、`BASE_TABLE` | ⚠ **部分** — 系统 3 已列本系统，但 `BASE_TABLE` 与它内部的 `TABLE` 均未定义（X11） |
-| **4** floor-and-boss-definitions | **硬** | `lootBand`、`floorIndex`、`FLOOR_COUNT`/`BOSS_FLOORS` | ⚠ **部分** — 中文稿下游表仍写已被取代的 `lootTable.dropMultiplier`；英文稿下游表**缺本系统行**（X9） |
+| **4** floor-and-boss-definitions | **硬** | `lootBand`、`FLOOR_COUNT`/`BOSS_FLOORS` | ⚠ **部分** — 中文稿下游表仍写已被取代的 `lootTable.dropMultiplier`；英文稿下游表**缺本系统行**（X9） |
+| **16** run-progression-stall-and-band-gate | **硬**（C-13 新增） | `canWalk(progression)` 一个纯谓词 | ✅ 单向读取，16 不需要知道 9 存在 |
 | **15** boss-build-check | **软** | Boss 的墙构造（`resolveBoss` 的阈值） | ✅ 本系统不直接调用，但 Player Fantasy 的「打 Boss 10 需要什么形状」来自 15/17 的诊断 |
 | **17** failure-diagnosis | **软** | 「净输出 > 0」这类数字的呈现（`boss-build-check.md:183`） | ⚠ Player Fantasy 依赖它向玩家呈现阈值；v2 依赖表缺这两行 |
 
@@ -749,7 +780,7 @@ passesFilter 不读 equipped、不读战斗结果、不读 clock
 | **X7** | `design/registry/entities.yaml` | **六个条目全部过期**：`RARITY_WEIGHTS`（band0 仍是 68 传奇、和 1,000,068）、`FILTER_DEFAULT`（仍是 `'rare'` 字符串）、`passesFilter`（仍是 string/`.attrs`）、`onCombatResult`（仍是 win-only、缺 seed/lootBand/cursor）、`dropOne`（仍是 3 参）、`LOOT_BY_BAND`（旧 3.0/14-min 论证）、`LOOT_DAILY_RATE`（2,110 基准） | ❌ **未落地**（v2 只列了 LOOT_DAILY_RATE 一个，v3 扩为六个） |
 | **X8** | `design/gdd/systems-index.md` | 系统 9 行改为 **Needs Revision**（改写后仍需复审） | ❌ **未落地** |
 | **X9** | `floor-and-boss-definitions.en.md` | 下游表**缺系统 9 行**；中文稿该行仍写 `lootTable.dropMultiplier` | ❌ **未落地** |
-| **X10** | `chest-system.md` R4 / F3 | `dropOne(rngState, lootBand, floor)` → `dropOne(seed, eventId, lootBand, floorIndex)`；**每件一个 `allocEvent`**；宝箱产出必须过 `passesFilter` | ❌ **未落地** |
+| **X10** | `chest-system.md` R4 / F3 | `dropOne(rngState, lootBand, floor)` → `dropOne(seed, eventId, lootBand, floor)`；**每件一个 `allocEvent`**；宝箱产出必须过 `passesFilter` | ❌ **未落地** |
 | **X11** | `item-and-affix-model.md` | 新增 `BASE_TABLE: band × slot → baseId[]`（纯 id，无属性），且定义 F4 引用的 `TABLE`（当前未定义） | ❌ **未落地**（= D3；v3 补：`TABLE` 本身也未定义，未知 baseId 的 null 路径无法落地） |
 | **X12** | `run-progression-stall-and-band-gate.md` / `offline-simulation` / `game-concept.md` | **逐日经济无稳态**：`canWalk = floor < FLOOR_COUNT`、`floor` 单调不减、`cleared` 终态 → 一次遍历 15 层即结束，无重跑机制。**「N 场/天」在 MVP 全部无定义。** 须由系统 16/18 与概念裁定「通关层能否重走刷本 band」；系统 16 自身还有 `canWalk` vs AC3（`{floor 15, cleared false}→true`）的自相矛盾 | ❌ **未落地**（新，v3 最高优先级；本系统所有 /天 数字依赖它） |
 | **X13** | `bag-cap`（19）/ `item-and-affix-model.md` | **淘汰顺序会删掉 Boss 5 的答案**：`item-and-affix-model.md:497` 建议背包满时按「稀有度最低 → affixSeed 最小 → 最旧」淘汰。本系统的 band 0 默认（全通过，保普通装）恰好用这些物品填满背包，若 19 照此淘汰，**band 0 的 k=1 全 HP 普通装会被系统性删掉**——正是 Boss 5 生存墙的答案。19 必须选「深层优先」「按 band 分区」或其它不删 band-0 答案的策略；本文只管掉落，不拥有溢出（44 / 615 / AC33）。**必须在 19 写 GDD 时解决** | ❌ **未落地**（新，2026-12-09 creative-director 提） |
@@ -847,10 +878,10 @@ passesFilter 不读 equipped、不读战斗结果、不读 clock
 | **AC9** | `affixSeed = 123456789`、`basePool.length = 6` → `baseId = basePool[3]` | 字面量 |
 | **AC10** | `affixSeed = 0xFFFFFFFF`（=4,294,967,295）合法：`len 6` → `mod 6 = 3` → `basePool[3]`；`len 8` → `mod 8 = 7` → `basePool[7]` | 系统 3 R9 的域 |
 | **AC11** | `affixSeed = 0` 合法，`baseId = basePool[0]` | 边界 |
-| **AC12** | **⛔ BLOCKED（OQ3 + 系统 3 未实现）**：`for floor ∈ {1,15}: item.ilvl === floor` 可测；但 `makeItem(…, ilvl=0/101)` 抛 `RangeError` 依赖系统 3 的 `ilvl` 校验，**系统 3 当前只校验 `affixSeed`，无该检查**。且系统 4 的 `floorIndex` 是 band 内 0–4、本文是全局 1–15，同名异物（OQ3 未决）。**第一半可执行，第二半 blocked** | 部分字面量，OQ3 未决 |
+| **AC12** | `for floor ∈ {1,15}: item.ilvl === floor`（`floor` 是全局层号，N-10 已改名）。**仍需系统 3 补 `ilvl ∈ [1,100]` 的 `RangeError` 校验**（其当前只校验 `affixSeed`）——那是系统 3 的欠账，不是本系统的 | 字面量 + 跨系统 |
 | **AC13** | **⛔ BLOCKED（X11）**：`validateBaseTable()` 与错误码 `base-table-empty(band,slot)` 都**不存在**，`BASE_TABLE` 本身在系统 3 未定义。落地时：任一 `(band,slot)` 为空 → 抛该错，九对全测；每个 id 前缀 ∈ `^(weapon\|armor\|charm)\.`（防 charm 池混入 weapon id） | 配置校验（blocked: X11） |
-| **AC14** | 同 `(seed, eventId, lootBand, floorIndex)` 两次 → `toStrictEqual`（含 `spec` 为 `undefined`） | 纯度 |
-| **AC15** | 固定 `(seed, lootBand, floorIndex)`，对 `eventId ∈ 0..99` 生成，断言 `affixSeed` 的去重数 ≥ 90（**样本量 100 已写明**） | 统计（有样本量） |
+| **AC14** | 同 `(seed, eventId, lootBand, floor)` 两次 → `toStrictEqual`（含 `spec` 为 `undefined`） | 纯度 |
+| **AC15** | 固定 `(seed, lootBand, floor)`，对 `eventId ∈ 0..99` 生成，断言 `affixSeed` 的去重数 ≥ 90（**样本量 100 已写明**） | 统计（有样本量） |
 | **AC15b** | 部位索引：`h mod 3` 的 0/1/2 → weapon/armor/charm；`affixSeed mod len` 的精确计数：`len 6` → 余数 0–3 出现 **715,827,883** 次、4–5 出现 **715,827,882** 次；`len 8` → 每个余数恰 **536,870,912** 次；`len 1` → 4,294,967,296 次。**删除「均匀」一词，用整数计数** | 纯算术字面量 |
 
 ### C 组 — 掉落数量（F3）
@@ -864,7 +895,7 @@ passesFilter 不读 equipped、不读战斗结果、不读 clock
 | **AC20** | 一次遍历全通过：187.5 件（50×1.0+50×1.25+50×1.5）；背包满 `60/187.5×600 min = 3.2 h`；未见份额 `(187.5−60)/187.5 = 68.0% < 80%`。**这是设计模型断言，不是实现断言**；实现侧的上界由 AC18 的精确集合保证 | 纯整数模型（明确标注为设计断言） |
 | **AC21a** | `outcome='timeout'` → `drops=[]`, `filteredOut=0`, `cursor` 不变，不抛 | 字面量 |
 | **AC21b** | `outcome='permastunned'` → 同 21a（空结果，不抛）；系统 17 负责报告该数据错误 | 字面量 |
-| **AC22** | 固定 `seed, floorIndex, lootBand, cursor, filter`（**注意：`onCombatResult` 没有 `eventId` 参数**，签名见 R1/F3）：`onCombatResult(seed, 'win', floorIndex, lootBand, cursor, filter)` 与 `…'retreat'…` 的 `drops` 与 `cursor` **逐位 `toStrictEqual`**（两者都走完整掉落流程） | 字面量（输入已钉死） |
+| **AC22** | 固定 `seed, floor, lootBand, cursor, filter`（**注意：`onCombatResult` 没有 `eventId` 参数**，签名见 R1/F3）：`onCombatResult(seed, 'win', floor, lootBand, cursor, filter)` 与 `…'retreat'…` 的 `drops` 与 `cursor` **逐位 `toStrictEqual`**（两者都走完整掉落流程） | 字面量（输入已钉死） |
 
 ### D 组 — 过滤（F4、R5、R6）
 
@@ -955,7 +986,7 @@ passesFilter 不读 equipped、不读战斗结果、不读 clock
 | # | 问题 | 阻塞什么 | 何时能答 |
 |---|---|---|---|
 | **OQ2** | **`BASE_TABLE`/`TABLE` 由谁定义？** 内容（3 部位 × 每 band 2–3 件）与长度必须由系统 3 定，本系统只读 | F2/F4 的可实现性 = **X11** | 系统 3 复审 |
-| **OQ3** | **`ilvl` 写 `floorIndex` 对不对？** 系统 3 的 `ilvl` 域是 1–100；系统 4 的 `floorIndex` 是 band 内 0–4，本文写 1–15——同名异物，语义未定 | F2 的字面量 / AC12 | 系统 3 复审（= D10） |
+| **OQ3** | ~~`ilvl` 写 `floorIndex` 对不对？~~ **✅ 已闭合 2026-12-25（N-10）：参数改名为 `floor`（全局层号 1–15），`item.ilvl = floor`。** 与系统 4 的 band 内 `floorIndex`（0–4）不再同名；系统 3 的 `ilvl` 域是 1–100，MVP 只用到 1–15，是其子集 | F2 的字面量 / AC12 | ✅ 已闭合 |
 | **OQ4** | ~~**过滤器能否按「属性数值 ≥ N」过滤？**~~ **已解决（2026-12-09 裁定）**：R5 的 `FilterPreset` 增 `minAttr`（单属性位）+ `minValue`（阈值），F4 增第 4 条判定分支，AC26b 验收。用户裁定加数值阈值到 MVP——它是唯一能编码**形状假设**的过滤器，也是幻想「我说了算」真正要的工具（系统 3 第 68 行把「哪个稀有度更好」称作反幻想）。代价：多一字段对、bag 迁移多两字段、系统 25 UI 多数值输入 | — | 已裁决 |
 | **OQ6** | **band 1 是否出 epic？** 系统 3 的 OQ1 建议 band 1 只出普通/稀有；系统 4 第 162 行引用它时写成了 band 0。本稿保留 band 1 的 11% epic（PEN 在 band 1 有赚有亏），但这是**替系统 3 做的选择**，必须由系统 3 确认 | R3 的 band 1 表 | 系统 3 复审 |
 | **OQ7** | **逐日经济是否存在？** 「一次遍历后能否重走旧层刷本 band」= X12。本文件所有数字都改成「/遍历」，但如果将来允许重跑，需要重新定义 /天 与 essence 定价 | 全部 /天 口径、系统 13 定价 | 系统 16/18 + 概念（**最高优先级**） |

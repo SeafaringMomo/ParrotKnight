@@ -149,6 +149,26 @@ interface FloorInput {
 
 > **N-3/C-2：旧稿把这一项写成「玩家 `StatBlock`」，那是喂不进 `CombatInput` 的。** 系统 6 的 `CombatInput.player` 要五个整数 + `PEN` 在**顶层**，而 `StatBlock` 是 `{flat:{...}, PEN_permille}` —— 直接传会形状不符，掏字段传就绕过了本系统的类型。现在本系统明确接收**已折好的顶层五属性**（与 15 读的是同一份 `StatBlock` 的两个字段），并**把 `stance` 一并带进 `resolveFloorCombat`**（R2b 的 `companion.stance`）。本系统仍不做属性合成 —— 它只把系统 8 的输出摆到系统 6 要的形状上。
 
+**R10 — `advanceOneSecond` 是逐秒推进原语，也是系统 15 的唯一调用点（N-5）。**
+
+```ts
+advanceOneSecond(input: FloorInput) -> AdvanceResult
+
+interface AdvanceResult {
+  input:        FloorInput;        // 推进后的 input（roomsDone 或 cursor 已变）
+  events:       CombatEvent[];     // 本秒内解算出的战斗事件；无遭遇则空数组
+  elapsedSec:   int;               // ≥ 1；一场遭遇为 ceil(tMs/1000)，一次行走为 1
+  blocked:      boolean;           // 本秒内到达 Boss 且判定为 fail
+  bossDiagnosis: BossDiagnosisInput | null;  // 仅在发生 Boss 结算时非 null
+}
+```
+
+**这是系统 18 的离线循环与在线循环共用的同一个原语。** 它把「行走一秒」与「解算一整个遭遇」统一成一次调用：行走时 `elapsedSec = 1`、`events` 为空；遭遇时 `elapsedSec = ceil(tMs/1000)`、`events` 是那场战斗的时间线。
+
+> **为什么这个函数必须在本系统而不是 18（N-5 的裁定依据）。** 18 是**段驱动器**，不是决策器——它不组装 `SubmittedBuild`、不调 `resolveBoss`、不拥有楼层推进规则。若 18 自己做这些，离线和在线会各写一份「什么时候算遭遇、什么时候算 Boss」，而这正是 C-3「一个规范调用顺序」要防的事。`advanceOneSecond` 把「本层推进一秒」的全部规则收在系统 10 里，18 只负责喂秒数。
+>
+> **旧稿没有这个函数。** 18 的调用链写了 `advanceOneSecond`（`offline-simulation.md:99-100,151`），本系统却只有 `stepFloor`——**调用方看见的接口不存在**。现在补上，并让 `stepFloor` 成为「反复调 `advanceOneSecond` 直到本层结束」的便利包装（保留它是为了离线一次跑完整层时不必手写循环）。
+
 ### States and Transitions
 
 **本系统不持有跨调用状态。** 唯一的「状态」是调用方传入的「已完成房间数」（`roomsDone ∈ [0, 20]`），它让一次 `stepFloor` 可以从任意房间续跑——这是离线分段推进所必需的。

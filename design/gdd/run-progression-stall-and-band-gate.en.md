@@ -292,12 +292,15 @@ maySubmit(p) = not p.cleared            # stalled does not block manual submissi
 >
 > **`FLOOR_COUNT` / `BOSS_FLOORS` / `FLOOR_MINUTES` are all derived, not standalone constants published upstream.** `FLOOR_COUNT = floorTable.length`; `BOSS_FLOORS = floors.filter(f => f.bossId != null).map(f => f.floor)`; `FLOOR_MINUTES` is system 10's `floorTimeSec` at its 20 s/battle anchor (= 2400 s = 40.0 min), **used only for design-time F3 accounting, does not exist at runtime**. See X7.
 
-**Downstream (2, neither has a GDD)**:
+**Downstream (3)**:
 
 | System | Hard/soft | What it reads |
 |---|---|---|
 | **18** offline-simulation | **hard** | `canWalk()` / `walkStep()` / `recordOfflineCheck()` / `resetAbsence()`; composes `stopReason` with its own `'time-expired'` into an `AbsenceOutcome` for 21 |
 | **21** return-summary-panel | **soft** | 18's `AbsenceOutcome` (`stopReason` or `'time-expired'`), `floor` |
+| **9** loot-and-auto-pickup | **hard** (added by C-13) | `canWalk()` — one pure predicate: when false, regular drops are zero |
+
+> **`canWalk` is now Pillar 6's enforcement point, not just the offline gate (C-13, 2026-12-25).** In the old draft `canWalk` only decided whether the offline walk continued; now system 9 also reads it — while the party is stalled at a wall, **regular drops stop and only the boss chest can bring new shapes**. That is the only way "waiting longer yields zero in the dimension that decides the wall" can be implemented. **This system does not need to know 9 exists**: one more caller reads one pure predicate, and `consecutiveBossLosses` semantics are unchanged.
 
 **What this system requires of upstream**:
 

@@ -1598,12 +1598,26 @@ constants:
     source: design/gdd/offline-simulation.md
     referenced_by:
       - design/gdd/offline-simulation.md
-      - design/gdd/save-persistence.md   # system 20 owns the clamp (18 E13: "clamping is 20's job")
-      - design/gdd/debug-time-skip.md   # F1/R3: 22 is a second caller and clamps to the same value
+      - design/gdd/save-persistence.md   # system 20 applies it as a clock-jump guard
     value: 604800
     unit: seconds (168 h)
-    notes: "Owner system 18. The clamp the CALLER (system 20) applies before calling simulate; this system only declares the bound it needs. One week: longer has no mechanical meaning (F4 proves everything past 11.67 h is dead time) and the clamp also defends against a system clock that jumped to 2100. Safe range 86400-604800; below 11.67 h it would truncate a legitimate full-clear absence."
+    notes: "Owner system 18. ROBUSTNESS bound, NOT a gain bound (changed 2026-12-25 by D-3). It defends against a system clock that jumped to 2100; it no longer decides how much offline progress a player earns. Gain is capped by IDLE_GAIN_CAP_SEC (6 h, system 20) instead. Keep the two separate: one is robustness, one is design. Safe range 86400-604800."
     added: 2026-12-10
+    revised: "2026-12-25 (D-3: gain bound moved to IDLE_GAIN_CAP_SEC)"
+
+  - name: IDLE_GAIN_CAP_SEC
+    status: active
+    source: design/gdd/save-persistence.md
+    referenced_by:
+      - design/gdd/save-persistence.md   # R5: elapsedFor18 = min(absent, IDLE_GAIN_CAP_SEC)
+      - design/gdd/offline-simulation.md   # receives the clamped value
+      - design/gdd/return-summary-panel.md # 21's cappedNote
+      - design/gdd/debug-time-skip.md   # 22 clamps to the same value
+      - design/gdd/game-concept.md      # Pillar 6 mechanism 2
+    value: 21600
+    unit: seconds (6 h)
+    notes: "Owner system 20. USER RULING 2026-12-25 (D-3): a longer absence than IDLE_GAIN_CAP_SEC produces no extra offline progress - no floors, no XP, no regular loot, no chests past the cap. This is Pillar 6's time axis: 'waiting longer' must not pay. 6 h = 21600 s is about 9 floors at system 10's 40 min/floor anchor, which reaches Boss 10 but NOT Boss 15 - so a single return cannot finish the content, which is what gives the hypothesis a sample of >= 2 returns. Note 6 h / 2160 s = 10 chests, so CHEST_CAP = 30 can never bind after D-3 (30 needs 18 h). Distinct from MAX_ABSENCE_SEC, which is a clock-jump guard and not a design number."
+    added: 2026-12-25
     revised: ""
 
   - name: TICK_GRANULARITY_SEC

@@ -68,26 +68,24 @@ const { state', outcome, diagnoses } = simulate(state, elapsedSeconds, tuning)
 **R3 — `elapsedSeconds` 先钳制，再交给 18。**
 
 ```
-elapsedSeconds = clamp(seconds, 0, MAX_ABSENCE_SEC)      # 604800
+elapsedSeconds = clamp(seconds, 0, IDLE_GAIN_CAP_SEC)   # 21600 (6 h)，D-3
 ```
 
-钳制归**调用方**（18 的 E13 明文：`MAX_ABSENCE_SEC` 由本系统声明、由 20 执行钳制）。22 是调用方，所以 22 钳制。
+钳制归**调用方**（20 的 R5 用 `IDLE_GAIN_CAP_SEC` 钳，见 D-3）。22 是调用方，所以 22 钳到同一个数。
 
-**为什么不是「让 18 自己钳」**：18 的 `MAX_ABSENCE_SEC` 是对**玩家**缺席的上界，22 必须遵守同一个上界，否则跳出来的状态是玩家永远到不了的——**一个玩家到不了的状态，测不出玩家的曲线**。
+**为什么不是「让 18 自己钳」**：22 必须遵守 20 的同一个钳制，否则跳出来的状态是玩家永远到不了的——**一个玩家到不了的状态，测不出玩家的曲线**。**D-3 之后这个数从 604800 变成 21600**：玩家能拿到的收益最多 6 小时，所以「跳 7 天」与「跳 6 小时」在收益上应当完全相同——那正是 Pillar 6 要的性质，也是调试工具必须能验证的性质。
 
 **R4 — 它推进 `session`，使这次跳与一次真实缺席逐位等价。**
 
 一次真实的缺席会：`absent = now − lastSeenAt`；若 `absent > ABSENCE_THRESHOLD_SEC` 则 `currentSessionId += 1`；`lastSeenAt = max(lastSeenAt, now)`；然后跑 18。
 
-跳时间必须做同一件事，只把 `now` 换成 `lastSeenAt + elapsedSeconds`：
+跳时间必须做同一件事，只把 `now` 换成 `lastSeenAt + elapsedSeconds`。**它调 20 的 `advanceSession(session, lastSeenAt + elapsedSeconds)`（C-10/W-6），不自己赋值**——22 不是 `session` 片的写者：
 
 ```
-now' = session.lastSeenAt + elapsedSeconds
-absent = elapsedSeconds
-if absent > ABSENCE_THRESHOLD_SEC:
-    currentSessionId' = currentSessionId + 1
-lastSeenAt' = now'
+session' = advanceSession(session, session.lastSeenAt + elapsedSeconds)
 ```
+
+20 的 `advanceSession` 已经做了 `absent` 判定、`currentSessionId += 1` 与 `lastSeenAt` 高水位，且在新缺席时把 `absenceSettled` 置回 `false`。**调用方给 `now`，20 给语义。**
 
 **这一步不能省。** 物品出处由 `pickedAt == currentSessionId` 判定（19 的规则）：若不推进会话，缺席进包的物品会被盖成 `thisSession`，按 1.0/件计价——**跳一次 8 小时就白送约 60 essence**，而这正是 18 的 X10 与 X19 花了整节去堵的洞。**一个不推进会话的跳时间，是 Pillar 6 的测试后门。**
 
@@ -167,7 +165,7 @@ if (import.meta.env.DEV && params.get('cheat') === '1') { ... }
 
 **不变式**：
 
-- **`elapsedSeconds ≤ MAX_ABSENCE_SEC` 恒成立**（R3 在调用前钳制）。
+- **`elapsedSeconds ≤ IDLE_GAIN_CAP_SEC` 恒成立**（R3 在调用前钳制）。
 - **`currentSessionId` 一次 `skip` 至多推进一级**（R4；与 20 的启动不变式同形）。
 - **`lastSeenAt` 单调不减**（R4 用 `lastSeenAt + elapsedSeconds`，不是 `Date.now()`）。
 - **不落盘的跳不改变任何持久字段**——`refused` 与 `save-failed` 两个终态下，存档与跳前逐字节相同。
@@ -217,7 +215,7 @@ if (import.meta.env.DEV && params.get('cheat') === '1') { ... }
 The skipSeconds formula is defined as:
 
 ```
-skipSeconds(n, unit) = clamp(unitSeconds(unit) × n, 0, MAX_ABSENCE_SEC)
+skipSeconds(n, unit) = clamp(unitSeconds(unit) × n, 0, IDLE_GAIN_CAP_SEC)   # 21600
 
 unitSeconds: 's' → 1
              'm' → 60
@@ -231,10 +229,10 @@ unitSeconds: 's' → 1
 |---|---|---|---|---|
 | `n` | number | 0 – 1000 | 调用方（控制台 / 面板输入） | 跳几个单位 |
 | `unit` | enum | `'s' \| 'm' \| 'h' \| 'd'` | 调用方 | 单位；默认 `'h'` |
-| `MAX_ABSENCE_SEC` | int | **604800** | **系统 18**（registry，锁定） | 一周；与 20 的钳制同值 |
-| `skipSeconds` | int | 0 – 604800 | calculated | 交给 18 的 `elapsedSeconds` |
+| `IDLE_GAIN_CAP_SEC` | int | **21600** | **系统 20**（D-3，2026-12-25） | 6 h 离线收益上限；22 钳到同一个数 |
+| `skipSeconds` | int | 0 – 21600 | calculated | 交给 18 的 `elapsedSeconds` |
 
-**输出范围：** `0 – 604800`。`n ≤ 0` → `0`（零推进，不调 `simulate`，E1）。`unitSeconds(unit) × n` 超过 604800 → **钳到 604800 并把 `clamped: true` 带回**（E2），让调用者知道「你要的不是你得到的」。
+**输出范围：** `0 – 21600`。`n ≤ 0` → `0`（零推进，不调 `simulate`，E1）。`unitSeconds(unit) × n` 超过 21600 → **钳到 21600 并把 `clamped: true` 带回**（E2），让调用者知道「你要的不是你得到的」。
 
 **示例：**
 
@@ -242,14 +240,14 @@ unitSeconds: 's' → 1
 |---|---|---|---|
 | `skip(8, 'h')` | 28 800 | **28 800** | 8 h 锚点（18 的 F1：恰好 12 层） |
 | `skip(1, 'd')` | 86 400 | **86 400** | 一天 |
-| `skip(7, 'd')` | 604 800 | **604 800** | 恰好等于上界，**不触发钳制** |
-| `skip(8, 'd')` | 691 200 | **604 800**，`clamped: true` | 超过一周；E2 |
+| `skip(6, 'h')` | 21 600 | **21 600** | 恰好等于上界，**不触发钳制** |
+| `skip(7, 'd')` | 604 800 | **21 600**，`clamped: true` | 远超 6 h 上界；E2 |
 | `skip(5400, 's')` | 5 400 | **5 400** | 1.5 h；可用于细粒度探针 |
 | `skip(0, 'h')` | 0 | **0** | E1：不调 `simulate` |
 
-**不变式：** `skipSeconds ≤ MAX_ABSENCE_SEC` 恒成立——**钳制发生在调用 `simulate` 之前**（R3），所以 18 的 E13 永远看不到越界的输入。
+**不变式：** `skipSeconds ≤ IDLE_GAIN_CAP_SEC` 恒成立——**钳制发生在调用 `simulate` 之前**（R3），所以 `simulate` 永远看不到越界的输入。
 
-> **为什么用 `MAX_ABSENCE_SEC` 而不是自己定一个上界**：目标是「测玩家的曲线」。玩家能到的最远处就是 `MAX_ABSENCE_SEC`；一个能跳 30 天的工具会产出玩家永远看不到的状态，那个状态上的任何数都不能回答 Pillar 6 的问题。
+> **为什么用 `IDLE_GAIN_CAP_SEC` 而不是自己定一个上界**：目标是「测玩家的曲线」。玩家能拿到的收益最多就是 6 小时（D-3）；一个能跳 30 天的工具会产出玩家永远看不到的状态。**反而更有用的一点：跳 7 天与跳 6 小时必须产出逐位相同的结果**——那是 Pillar 6 可被验证的最小断言。
 
 ### F2 — band-cap 利用率（本系统存在的理由）
 
@@ -302,22 +300,22 @@ primitiveCalls ≤ 30 × (FLOOR_COUNT − floor + 1)          # 20 房间 + 10 �
 
 | 变量 | 类型 | 范围 | 来源 | 说明 |
 |---|---|---|---|---|
-| `skipSeconds` | int | 0 – 604800 | F1 | 本次跳的秒数 |
+| `skipSeconds` | int | 0 – 21600 | F1 | 本次跳的秒数 |
 | `FLOOR_COUNT` | int | **15** | 系统 4 | 总层数 |
 | `floor` | int | 1 – 15 | `progression` | 跳前所在层 |
 | `floorTimeSecMax` | int | **2 800**（`TIMEOUT_SEC = 60`）；**3 400**（120） | 18 的 F4 | 单层最长耗时 |
 | `simulatedSeconds` | int | 0 – 51 000 | calculated | 实际被模拟的秒数 |
 | `primitiveCalls` | int | 0 – 450 | calculated | 10 的 `advanceOneSecond` 调用上界 |
 
-**输出范围：** `simulatedSeconds ∈ [0, 51 000]`（`floor = 1`、`TIMEOUT_SEC = 120`）；`primitiveCalls ∈ [0, 450]`。**两者都与 `skipSeconds` 的上界 604 800 无关**——这是 18 的 F4 的循环上界在本系统上的直接推论。
+**输出范围：** `simulatedSeconds ∈ [0, 51 000]`（`floor = 1`、`TIMEOUT_SEC = 120`）；`primitiveCalls ∈ [0, 450]`。**两者都与 `skipSeconds` 的上界 21 600 无关**——这是 18 的 F4 的循环上界在本系统上的直接推论。
 
 **示例：**
 
 | `skipSeconds` | `floor` | `simulatedSeconds` | 含义 |
 |---|---|---|---|
 | 28 800（8 h） | 1 | **28 800** | 时间先耗尽（18：走 12 层）|
-| 604 800（7 d） | 1 | **42 000** | 道路先耗尽（`floor-cap`）；**其余 562 800 s 是死时间** |
-| 604 800（7 d） | 1，`TIMEOUT_SEC = 120` | **51 000** | 同上，超时上界抬高 |
+| 21 600（6 h） | 1 | **21 600** | D-3 之后 `time-expired` 在 6 h 触发，几乎总先于 `floor-cap` |
+| 21 600（6 h） | 1，`TIMEOUT_SEC = 120` | **21 600** | 同上 |
 | 5 400（1.5 h） | 12 | **5 400** | 细粒度探针，走不满一层 |
 
 **不变式：** 一次跳的耗时**不随 `skipSeconds` 线性增长**。`skip(8, 'd')` 与 `skip(14, 'd')` 在 `floor = 1` 上跑的是**同一段 42 000 秒**，因此面板必须显示 `simulatedSeconds` 而不只是 `skipSeconds`（E2 的同一条理由）。
@@ -332,9 +330,9 @@ primitiveCalls ≤ 30 × (FLOOR_COUNT − floor + 1)          # 20 房间 + 10 �
 
 **为什么不是「调 `simulate(_, 0)` 拿一个零 outcome」**：18 的 E1 说零推进**必须不调 `resetAbsence`**，而它自己在生产路径上永远不会收到 0（20 的 60 秒门槛）。22 若照常调用，就会成为唯一在 `elapsedSeconds = 0` 时调 `simulate` 的调用方，从而进入 18 为「同一秒内重开游戏」专门设计的边缘路径。**一个调试工具不该把自己放进最危险的那条路径。**
 
-**E2 — 请求超过 `MAX_ABSENCE_SEC`。**
+**E2 — 请求超过 `IDLE_GAIN_CAP_SEC`。**
 
-钳到 604 800，`clamped: true`，**照常跑**。面板必须同时显示「你要的」与「实际跑的」，以及 `simulatedSeconds`（F3）。
+钳到 21 600，`clamped: true`，**照常跑**。面板必须同时显示「你要的」与「实际跑的」，以及 `simulatedSeconds`（F3）。
 
 **为什么不是「拒绝」**：开发者常常要一个「足够长」的跳来确认 `floor-cap`——拒绝会逼他们猜一个刚好够大的数。**钳制 + 明示**比拒绝有用，且不会产出玩家到不了的状态（那正是上界的目的）。
 
@@ -402,7 +400,8 @@ Playwright 打开 `dist-single/index.html?manual=1&debug=1`，`window.game.skip`
 
 | 系统 | 依赖类型 | 本系统用的接口 | 状态 |
 |---|---|---|---|
-| **18** offline-simulation | **硬** | `simulate(state, elapsedSeconds, tuning) -> {state', outcome, diagnoses}`；`MAX_ABSENCE_SEC = 604800` | ✅ In Review |
+| **18** offline-simulation | **硬** | `simulate(state, elapsedSeconds, tuning) -> {state', outcome, diagnoses}` | ✅ In Review |
+| **20** save-persistence | **硬**（D-3 新增） | `IDLE_GAIN_CAP_SEC = 21600`；`advanceSession(session, now)` | ✅ 单向读取 |
 | **20** save-persistence | **硬** | `load()` / `save()`；`session` 片的 `lastSeenAt` / `currentSessionId`；`ABSENCE_THRESHOLD_SEC = 60`；`save()` 返回 `{ok:true}` 即已落盘（R14） | ✅ |
 
 **上游（软，只读，5 个）**
@@ -459,7 +458,7 @@ Playwright 打开 `dist-single/index.html?manual=1&debug=1`，`window.game.skip`
 
 | 量 | 值 | 为什么不是旋钮 |
 |---|---|---|
-| `MAX_ABSENCE_SEC` | 604 800 | 系统 18 声明、20 执行；22 只是钳制到同一个值（R3/F1） |
+| `IDLE_GAIN_CAP_SEC` | 21 600 | 系统 20 拥有（D-3）；22 钳制到同一个值（R3/F1） |
 | `ABSENCE_THRESHOLD_SEC` | 60 | 系统 20；22 读它判断是否推进会话（R4） |
 | `FLOOR_COUNT` | 15 | 系统 4 |
 | `ENCOUNTER_COUNT` | 10 | 系统 10 |
@@ -529,9 +528,9 @@ Playwright 打开 `dist-single/index.html?manual=1&debug=1`，`window.game.skip`
 
 20 的 Interactions 表列了 18 / 19 / 21 作为下游，**没有 22**。而本系统读它的 `session` 片、调它的 `save()`。**需回填**：20 的 Dependencies 下游表加一行 `22 debug-time-skip`（读 `session`、调 `save()`）。
 
-**X3 — 系统 18 的 `MAX_ABSENCE_SEC` 与 20 的钳制必须同值。**（本会话核对，2026-12-12）
+**X3 — 22 的钳制值必须与 20 的 `IDLE_GAIN_CAP_SEC` 同值（D-3 后为 21600）。**（本会话核对，2026-12-12；2026-12-25 随 D-3 更新）
 
-18 声明 `MAX_ABSENCE_SEC = 604800`（registry 锁定），20 的 F1 用 `min(absent, MAX_ABSENCE_SEC)` 钳制。本系统的 F1 钳到同一个数。**三处同值，任一改动须同时改三处。** 这不是新缺陷，是**登记**——它现在有第三个使用点。
+20 的 R5 用 `min(absent, IDLE_GAIN_CAP_SEC)` 钳制，本系统的 F1 钳到同一个数。**两处同值，任一改动须同时改两处。** **D-3 之后 `MAX_ABSENCE_SEC` 不再是收益上界**（它只防时钟跳变），所以 22 不再跟随它。
 
 **X4 — `EnemyRow.xpReward` 未定价，F2 的判据暂时无法定论。**（对齐 4 的 X3 / 7 的 OQ3，2026-12-12）
 
@@ -554,10 +553,10 @@ F2 的表用 40 / 122 / 157 / 221 四档假设演示判据，**结论是「单�
 ### Group B — 时长换算与钳制（F1 / R3）
 
 4. **GIVEN** `skip(8, 'h')`，**WHEN** 换算，**THEN** `skipSeconds = 28800`、`clamped = false`。〔Unit〕
-5. **GIVEN** `skip(7, 'd')`，**WHEN** 换算，**THEN** `skipSeconds = 604800`、`clamped = false`（**恰好等于上界不算钳制**）。〔Unit〕
-6. **GIVEN** `skip(8, 'd')`，**WHEN** 换算，**THEN** `skipSeconds = 604800`、`clamped = true`。〔Unit〕
+5. **GIVEN** `skip(6, 'h')`，**WHEN** 换算，**THEN** `skipSeconds = 21600`、`clamped = false`（**恰好等于上界不算钳制**）。〔Unit〕
+6. **GIVEN** `skip(7, 'd')`，**WHEN** 换算，**THEN** `skipSeconds = 21600`、`clamped = true`。〔Unit〕
 7. **GIVEN** `skip(1, 'd')`、`skip(5400, 's')`、`skip(90, 'm')`，**WHEN** 换算，**THEN** 分别为 86400 / 5400 / 5400。〔Unit〕
-8. **GIVEN** 任一 `(n, unit)`，**WHEN** 换算，**THEN** `skipSeconds ∈ [0, 604800]` 恒成立（边界值测试：`n = 0`、`n = 1000, unit = 'd'`）。〔Unit〕
+8. **GIVEN** 任一 `(n, unit)`，**WHEN** 换算，**THEN** `skipSeconds ∈ [0, 21600]` 恒成立（边界值测试：`n = 0`、`n = 1000, unit = 'd'`）。〔Unit〕
 
 ### Group C — 会话推进与落盘（R4 / R5 / 20 的不变式）
 
@@ -580,7 +579,7 @@ F2 的表用 40 / 122 / 157 / 221 四档假设演示判据，**结论是「单�
 19. **GIVEN** 存档 `floor = 16`（损坏），**WHEN** `skip`，**THEN** `RangeError('save-floor-out-of-range')` **冒泡**（不吞），面板显示错误原文（E10）。〔Integration〕
 20. **GIVEN** 存档 `cleared = true`，**WHEN** `skip(8, 'h')`，**THEN** `outcome.stopReason = 'floor-cap'`、`simulatedSeconds = 0`、**22 不特判**（E7）。〔Integration〕
 21. **GIVEN** 存档 `submittedBuild = null`，**WHEN** `skip(8, 'h')`，**THEN** 队伍走到 Boss 层后以 `no-submitted-build` 停；22 **不替玩家提交配装**（E8 / R9）。〔Integration〕
-22. **GIVEN** `skip(604800)`（7 d）从 `floor = 1`，**WHEN** 结束，**THEN** `simulatedSeconds ≤ 42000`（`TIMEOUT_SEC = 60`）或 `≤ 51000`（120），**且面板同时显示 `skipSeconds` 与 `simulatedSeconds`**（F3 / E2）。〔Integration〕
+22. **GIVEN** `skip(21600)`（6 h）从 `floor = 1`，**WHEN** 结束，**THEN** `simulatedSeconds ≤ 21600`，**且面板同时显示 `skipSeconds` 与 `simulatedSeconds`**（F3 / E2）。**GIVEN** `skip(604800)`（7 d），**THEN** 结果与 `skip(21600)` **逐位相同**（D-3：超出部分不计入），仅 `clamped` 不同。〔Integration〕
 
 ### Group F — 门禁与不可达（R7 / R8）
 

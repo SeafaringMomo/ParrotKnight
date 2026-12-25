@@ -308,6 +308,8 @@ The derivation procedure is defined as:
 deriveAffixes(baseId, rarity, ilvl, affixSeed):
     if rarity not in RARITY or baseId not in TABLE: return null   # 未知输入，见 Edge Cases
     if not isUint32(affixSeed): throw RangeError                 # 见下方 isUint32 定义
+    if not (Number.isInteger(ilvl) and 1 <= ilvl and ilvl <= 100):
+        throw RangeError('ilvl-out-of-range')                     # N-10：域 1–100，见 F1 变量表
 
 # ── 1. 确定性哈希（FNV-1a 32-bit，全整数运算，Math.imul）────
     h = 0x811C9DC5
@@ -351,6 +353,8 @@ deriveAffixes(baseId, rarity, ilvl, affixSeed):
         else:             result[attr] = pts
     return result
 ```
+
+> **`ilvl` 的域校验是 N-10 补的（2026-12-25）。** 系统 9 的 AC12 一直要求 `makeItem(…, ilvl=0/101)` 抛 `RangeError`，但本系统此前**只校验 `affixSeed`**，于是那半条 AC 永远 blocked。现在补上 `ilvl ∈ [1,100]`（`item-and-affix-model.md` F1 变量表已声明该域），AC12 的第二半可执行。**MVP 只用到 1–15**（全局层号），1–100 是给 Alpha 的 100 层留的余量。
 
 > **`isUint32` 必须显式排除 `-0`。** 定义：`isUint32(x) = Number.isInteger(x) && x >= 0 && x <= 0xFFFFFFFF && !Object.is(x, -0)`。裸的 `Number.isInteger(x) && 0 ≤ x ≤ 0xFFFFFFFF` **会接受 `-0`**（`Number.isInteger(-0)===true`、`-0>=0===true`），使 AC4 要求的 `RangeError` 无法成立。
 

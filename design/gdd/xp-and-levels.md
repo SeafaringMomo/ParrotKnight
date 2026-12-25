@@ -103,8 +103,11 @@ interface LevelsSlice {
 **R2 — XP 只从两处来，且都由战斗结果驱动。**
 
 ```ts
-grantXP(state, enemy.xpReward, levelCap) -> LevelsSlice
+grantXP(level, xp, unspentPoints, levelCap, gain)
+  -> { level, xp, unspentPoints, gained, discarded }
 ```
+
+**这是唯一的签名（N-9，2026-12-25）。** 旧稿在这里写了一个三参形式 `grantXP(state, enemy.xpReward, levelCap)`，而 F2 写的是五参形式——两者不是同一个函数，调用方（18 的离线批处理）无从知道该实现哪个。**五参形式为准**：它是完全展开的纯函数，重放只需要五个数字，不需要整个 `state`。
 
 调用方在 `CombatOutcome.outcome ∈ {"win", "retreat"}` 时调用；`timeout` 与 `permastunned` **不给 XP**。
 

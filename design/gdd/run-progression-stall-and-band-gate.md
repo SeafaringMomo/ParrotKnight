@@ -326,12 +326,15 @@ maySubmit(p) = not p.cleared            # stalled 不阻止手动提交；通关
 >
 > **`FLOOR_COUNT` / `BOSS_FLOORS` / `FLOOR_MINUTES` 都是派生量，不是上游发布的独立常量。** `FLOOR_COUNT = floorTable.length`；`BOSS_FLOORS = floors.filter(f => f.bossId != null).map(f => f.floor)`；`FLOOR_MINUTES` 是系统 10 `floorTimeSec` 在其 20 s/场锚点处的值（= 2400 s = 40.0 min），**只在设计期核算 F3 时用，运行时不存在**。见 X7。
 
-**下游（2 个，均无 GDD）**：
+**下游（3 个）**：
 
 | 系统 | 硬/软 | 读什么 |
 |---|---|---|
 | **18** offline-simulation | **硬** | `canWalk()` / `walkStep()` / `recordOfflineCheck()` / `resetAbsence()`；并把 `stopReason` 与本系统 `'time-expired'` 合成 `AbsenceOutcome` 给 21 |
 | **21** return-summary-panel | **软** | 18 给的 `AbsenceOutcome`（`stopReason` 或 `'time-expired'`）、`floor` |
+| **9** loot-and-auto-pickup | **硬**（C-13 新增） | `canWalk()` 一个纯谓词：`false` 时常规掉落为零 |
+
+> **`canWalk` 现在是 Pillar 6 的执行点，不只是离线的门（C-13，2026-12-25）。** 旧稿里 `canWalk` 只决定「离线还走不走」；现在系统 9 也读它——队伍卡在墙前时**常规掉落停止，只有 Boss 箱能带来新形状**。这是「等更久在决定墙的那个维度上收益为零」的唯一实现方式。**本系统不需要知道 9 存在**：它只是被多一个调用方读取一个纯谓词，`consecutiveBossLosses` 的语义一字未改。
 
 **本系统要求上游做的**：
 

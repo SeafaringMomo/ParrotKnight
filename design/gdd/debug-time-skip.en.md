@@ -68,26 +68,24 @@ const { state', outcome, diagnoses } = simulate(state, elapsedSeconds, tuning)
 **R3 — `elapsedSeconds` is clamped before it reaches 18.**
 
 ```
-elapsedSeconds = clamp(seconds, 0, MAX_ABSENCE_SEC)      # 604800
+elapsedSeconds = clamp(seconds, 0, IDLE_GAIN_CAP_SEC)   # 21600 (6 h), D-3
 ```
 
-Clamping belongs to the **caller** (18's E13 says so outright: `MAX_ABSENCE_SEC` is declared by this system and clamped by 20). 22 is a caller, so 22 clamps.
+Clamping belongs to the **caller** (20's R5 clamps with `IDLE_GAIN_CAP_SEC`, see D-3). 22 is a caller, so 22 clamps to the same number.
 
-**Why not let 18 clamp itself**: 18's `MAX_ABSENCE_SEC` is the upper bound on a **player's** absence; 22 must respect the same bound, or the state it produces is one no player can reach — **and a state no player can reach cannot measure a player's curve**.
+**Why not let 18 clamp itself**: 22 must respect 20's same clamp, or the state it produces is one no player can reach — **and a state no player can reach cannot measure a player's curve**. **After D-3 that number goes from 604800 to 21600**: a player can earn at most 6 hours of gain, so "skip 7 days" and "skip 6 hours" must be identical in gain — that is exactly the property Pillar 6 wants, and the property the debug tool must be able to verify.
 
 **R4 — It advances `session` so the skip is bit-equivalent to a real absence.**
 
 A real absence does: `absent = now − lastSeenAt`; if `absent > ABSENCE_THRESHOLD_SEC` then `currentSessionId += 1`; `lastSeenAt = max(lastSeenAt, now)`; then runs 18.
 
-A skip must do the same thing, substituting `lastSeenAt + elapsedSeconds` for `now`:
+A skip must do the same thing, substituting `lastSeenAt + elapsedSeconds` for `now`. **It calls 20's `advanceSession(session, lastSeenAt + elapsedSeconds)` (C-10/W-6) and does not assign itself** — 22 is not a writer of the `session` slice:
 
 ```
-now' = session.lastSeenAt + elapsedSeconds
-absent = elapsedSeconds
-if absent > ABSENCE_THRESHOLD_SEC:
-    currentSessionId' = currentSessionId + 1
-lastSeenAt' = now'
+session' = advanceSession(session, session.lastSeenAt + elapsedSeconds)
 ```
+
+20's `advanceSession` already does the `absent` test, the `currentSessionId += 1`, and the `lastSeenAt` high-water mark, and resets `absenceSettled` to `false` on a new absence. **The caller supplies `now`; system 20 supplies the semantics.**
 
 **This step cannot be skipped.** Item provenance is decided by `pickedAt == currentSessionId` (19's rule): without the session advance, items that came into the bag during the absence are stamped `thisSession` and priced at 1.0 each — **one 8-hour skip hands out roughly 60 free essence**, which is precisely the hole 18's X10 and X19 spent a whole section plugging. **A time skip that does not advance the session is a back door around Pillar 6.**
 
@@ -167,7 +165,7 @@ No `resetSave()`, no `setFloor(10)`, no `giveEssence(n)`. **To reach floor 10, s
 
 **Invariants**:
 
-- **`elapsedSeconds ≤ MAX_ABSENCE_SEC` always holds** (R3 clamps before the call).
+- **`elapsedSeconds ≤ IDLE_GAIN_CAP_SEC` always holds** (R3 clamps before the call).
 - **One `skip` advances `currentSessionId` by at most one** (R4; same shape as 20's boot invariant).
 - **`lastSeenAt` is monotonically non-decreasing** (R4 uses `lastSeenAt + elapsedSeconds`, never `Date.now()`).
 - **A skip that does not commit changes no persistent field** — in both terminal states (`refused`, `save-failed`) the save is byte-identical to before the skip.
@@ -217,7 +215,7 @@ All three literals were recomputed in Python (2026-12-12).
 The skipSeconds formula is defined as:
 
 ```
-skipSeconds(n, unit) = clamp(unitSeconds(unit) × n, 0, MAX_ABSENCE_SEC)
+skipSeconds(n, unit) = clamp(unitSeconds(unit) × n, 0, IDLE_GAIN_CAP_SEC)   # 21600
 
 unitSeconds: 's' → 1
              'm' → 60
@@ -231,10 +229,10 @@ unitSeconds: 's' → 1
 |---|---|---|---|---|
 | `n` | number | 0 – 1000 | caller (console / panel input) | how many units to skip |
 | `unit` | enum | `'s' \| 'm' \| 'h' \| 'd'` | caller | unit; defaults to `'h'` |
-| `MAX_ABSENCE_SEC` | int | **604800** | **system 18** (registry, pinned) | one week; the same value 20 clamps to |
-| `skipSeconds` | int | 0 – 604800 | calculated | the `elapsedSeconds` handed to 18 |
+| `IDLE_GAIN_CAP_SEC` | int | **21600** | **system 20** (D-3, 2026-12-25) | 6 h offline gain cap; 22 clamps to the same number |
+| `skipSeconds` | int | 0 – 21600 | calculated | the `elapsedSeconds` handed to 18 |
 
-**Output Range:** `0 – 604800`. `n ≤ 0` → `0` (zero advancement, no `simulate` call, E1). When `unitSeconds(unit) × n` exceeds 604800 → **clamped to 604800 with `clamped: true` returned** (E2), so the caller knows "what you asked for is not what you got".
+**Output Range:** `0 – 21600`. `n ≤ 0` → `0` (zero advancement, no `simulate` call, E1). When `unitSeconds(unit) × n` exceeds 21600 → **clamped to 21600 with `clamped: true` returned** (E2), so the caller knows "what you asked for is not what you got".
 
 **Example:**
 
@@ -242,14 +240,14 @@ unitSeconds: 's' → 1
 |---|---|---|---|
 | `skip(8, 'h')` | 28,800 | **28,800** | the 8 h anchor (18's F1: exactly 12 floors) |
 | `skip(1, 'd')` | 86,400 | **86,400** | one day |
-| `skip(7, 'd')` | 604,800 | **604,800** | exactly the bound, **not clamped** |
-| `skip(8, 'd')` | 691,200 | **604,800**, `clamped: true` | over a week; E2 |
+| `skip(6, 'h')` | 21,600 | **21,600** | exactly the bound, **not clamped** |
+| `skip(7, 'd')` | 604,800 | **21,600**, `clamped: true` | far past the 6 h bound; E2 |
 | `skip(5400, 's')` | 5,400 | **5,400** | 1.5 h; usable for fine-grained probes |
 | `skip(0, 'h')` | 0 | **0** | E1: no `simulate` call |
 
-**Invariant:** `skipSeconds ≤ MAX_ABSENCE_SEC` always holds — **clamping happens before `simulate` is called** (R3), so 18's E13 never sees an out-of-range input.
+**Invariant:** `skipSeconds ≤ IDLE_GAIN_CAP_SEC` always holds — **clamping happens before `simulate` is called** (R3), so `simulate` never sees an out-of-range input.
 
-> **Why `MAX_ABSENCE_SEC` and not a bound of our own**: the goal is "measure the player's curve". The farthest a player can reach is `MAX_ABSENCE_SEC`; a tool that can skip 30 days produces states no player ever sees, and no number taken on such a state can answer Pillar 6's question.
+> **Why `IDLE_GAIN_CAP_SEC` and not a bound of our own**: the goal is "measure the player's curve". The most gain a player can get is 6 hours (D-3); a tool that can skip 30 days produces states no player ever sees. **What is more useful still: skipping 7 days and skipping 6 hours must produce bit-identical results** — that is Pillar 6's minimal testable assertion.
 
 ### F2 — Band-cap utilization (the reason this system exists)
 
@@ -302,22 +300,22 @@ primitiveCalls ≤ 30 × (FLOOR_COUNT − floor + 1)          # 20 rooms + 10 en
 
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
-| `skipSeconds` | int | 0 – 604800 | F1 | this skip's seconds |
+| `skipSeconds` | int | 0 – 21600 | F1 | this skip's seconds |
 | `FLOOR_COUNT` | int | **15** | system 4 | total floors |
 | `floor` | int | 1 – 15 | `progression` | the floor before the skip |
 | `floorTimeSecMax` | int | **2,800** (`TIMEOUT_SEC = 60`); **3,400** (120) | 18's F4 | longest single-floor time |
 | `simulatedSeconds` | int | 0 – 51,000 | calculated | seconds actually simulated |
 | `primitiveCalls` | int | 0 – 450 | calculated | upper bound on 10's `advanceOneSecond` calls |
 
-**Output Range:** `simulatedSeconds ∈ [0, 51,000]` (`floor = 1`, `TIMEOUT_SEC = 120`); `primitiveCalls ∈ [0, 450]`. **Neither depends on `skipSeconds`' 604,800 bound** — this is 18's F4 loop bound, inherited directly.
+**Output Range:** `simulatedSeconds ∈ [0, 51,000]` (`floor = 1`, `TIMEOUT_SEC = 120`); `primitiveCalls ∈ [0, 450]`. **Neither depends on `skipSeconds`' 21,600 bound** — this is 18's F4 loop bound, inherited directly.
 
 **Example:**
 
 | `skipSeconds` | `floor` | `simulatedSeconds` | Meaning |
 |---|---|---|---|
 | 28,800 (8 h) | 1 | **28,800** | time runs out first (18: 12 floors walked) |
-| 604,800 (7 d) | 1 | **42,000** | the road runs out first (`floor-cap`); **the other 562,800 s are dead time** |
-| 604,800 (7 d) | 1, `TIMEOUT_SEC = 120` | **51,000** | same, with the timeout bound raised |
+| 21,600 (6 h) | 1 | **21,600** | after D-3 `time-expired` fires at 6 h, almost always before `floor-cap` |
+| 21,600 (6 h) | 1, `TIMEOUT_SEC = 120` | **21,600** | same |
 | 5,400 (1.5 h) | 12 | **5,400** | fine-grained probe, does not complete a floor |
 
 **Invariant:** a skip's cost **does not grow linearly with `skipSeconds`**. `skip(8, 'd')` and `skip(14, 'd')` at `floor = 1` both run **the same 42,000 seconds**, so the panel must show `simulatedSeconds` and not only `skipSeconds` (the same reason as E2).
@@ -332,9 +330,9 @@ Zero advancement. **No `simulate` call, no `session` advance, no commit.** Retur
 
 **Why not "call `simulate(_, 0)` and get a zero outcome"**: 18's E1 says zero advancement **must not call `resetAbsence`**, and on the production path it never receives 0 (20's 60-second threshold). If 22 called it anyway, it would become the only caller invoking `simulate` at `elapsedSeconds = 0`, entering the edge path 18 built specifically for "reopening the game within the same second". **A debugging tool should not put itself on the most dangerous path.**
 
-**E2 — Requested duration exceeds `MAX_ABSENCE_SEC`.**
+**E2 — Requested duration exceeds `IDLE_GAIN_CAP_SEC`.**
 
-Clamped to 604,800, `clamped: true`, **and it runs normally**. The panel must show both "what you asked for" and "what actually ran", plus `simulatedSeconds` (F3).
+Clamped to 21,600, `clamped: true`, **and it runs normally**. The panel must show both "what you asked for" and "what actually ran", plus `simulatedSeconds` (F3).
 
 **Why not refuse**: developers often want a skip that is simply "long enough" to confirm `floor-cap` — refusing forces them to guess a number that just barely clears it. **Clamp plus disclose** is more useful, and cannot produce a state a player cannot reach (which is the bound's whole purpose).
 
@@ -402,7 +400,8 @@ Playwright opens `dist-single/index.html?manual=1&debug=1` and `window.game.skip
 
 | System | Kind | The interface this system uses | Status |
 |---|---|---|---|
-| **18** offline-simulation | **hard** | `simulate(state, elapsedSeconds, tuning) -> {state', outcome, diagnoses}`; `MAX_ABSENCE_SEC = 604800` | ✅ In Review |
+| **18** offline-simulation | **hard** | `simulate(state, elapsedSeconds, tuning) -> {state', outcome, diagnoses}` | ✅ In Review |
+| **20** save-persistence | **hard** (new with D-3) | `IDLE_GAIN_CAP_SEC = 21600`; `advanceSession(session, now)` | ✅ one-way read |
 | **20** save-persistence | **hard** | `load()` / `save()`; the `session` slice's `lastSeenAt` / `currentSessionId`; `ABSENCE_THRESHOLD_SEC = 60`; `save()` returning `{ok:true}` means committed (R14) | ✅ |
 
 **Upstream (soft, read-only, 5)**
@@ -459,7 +458,7 @@ Playwright opens `dist-single/index.html?manual=1&debug=1` and `window.game.skip
 
 | Quantity | Value | Why it is not a knob |
 |---|---|---|
-| `MAX_ABSENCE_SEC` | 604,800 | declared by system 18, enforced by 20; 22 clamps to the same value (R3/F1) |
+| `IDLE_GAIN_CAP_SEC` | 21,600 | owned by system 20 (D-3); 22 clamps to the same value (R3/F1) |
 | `ABSENCE_THRESHOLD_SEC` | 60 | system 20's; 22 reads it to decide whether to advance the session (R4) |
 | `FLOOR_COUNT` | 15 | system 4 |
 | `ENCOUNTER_COUNT` | 10 | system 10 |
@@ -529,9 +528,9 @@ The first draft ruled "compile-time stripping (`import.meta.env.DEV`) plus a sta
 
 20's Interactions table lists 18 / 19 / 21 as downstream, **not 22**. Yet this system reads its `session` slice and calls its `save()`. **Back-fill owed**: add a `22 debug-time-skip` row to 20's Dependencies downstream table (reads `session`, calls `save()`).
 
-**X3 — System 18's `MAX_ABSENCE_SEC` and 20's clamp must hold the same value.** (Checked in this session, 2026-12-12)
+**X3 — 22's clamp must equal 20's `IDLE_GAIN_CAP_SEC` (21600 after D-3).** (Checked in this session, 2026-12-12; updated 2026-12-25 with D-3)
 
-18 declares `MAX_ABSENCE_SEC = 604800` (registry-pinned) and 20's F1 clamps with `min(absent, MAX_ABSENCE_SEC)`. This system's F1 clamps to the same number. **Three sites, one value; any change must touch all three.** Not a new defect — a **registration**, because it now has a third consumer.
+20's R5 clamps with `min(absent, IDLE_GAIN_CAP_SEC)`, and this system's F1 clamps to the same number. **Two sites, one value; any change must touch both.** **After D-3, `MAX_ABSENCE_SEC` is no longer a gain bound** (it only guards clock jumps), so 22 no longer follows it.
 
 **X4 — `EnemyRow.xpReward` is unpriced, so F2's criterion cannot yet be settled.** (Aligns with 4's X3 / 7's OQ3, 2026-12-12)
 
@@ -554,10 +553,10 @@ Two scattered requests converge on one panel (UI Requirements rows 3 and 5). **T
 ### Group B — Duration conversion and clamping (F1 / R3)
 
 4. **GIVEN** `skip(8, 'h')`, **WHEN** converting, **THEN** `skipSeconds = 28800`, `clamped = false`. 〔Unit〕
-5. **GIVEN** `skip(7, 'd')`, **WHEN** converting, **THEN** `skipSeconds = 604800`, `clamped = false` (**exactly the bound is not a clamp**). 〔Unit〕
-6. **GIVEN** `skip(8, 'd')`, **WHEN** converting, **THEN** `skipSeconds = 604800`, `clamped = true`. 〔Unit〕
+5. **GIVEN** `skip(6, 'h')`, **WHEN** converting, **THEN** `skipSeconds = 21600`, `clamped = false` (**exactly the bound is not a clamp**). 〔Unit〕
+6. **GIVEN** `skip(7, 'd')`, **WHEN** converting, **THEN** `skipSeconds = 21600`, `clamped = true`. 〔Unit〕
 7. **GIVEN** `skip(1, 'd')`, `skip(5400, 's')`, `skip(90, 'm')`, **WHEN** converting, **THEN** the results are 86400 / 5400 / 5400 respectively. 〔Unit〕
-8. **GIVEN** any `(n, unit)`, **WHEN** converting, **THEN** `skipSeconds ∈ [0, 604800]` always holds (boundary tests: `n = 0`, `n = 1000, unit = 'd'`). 〔Unit〕
+8. **GIVEN** any `(n, unit)`, **WHEN** converting, **THEN** `skipSeconds ∈ [0, 21600]` always holds (boundary tests: `n = 0`, `n = 1000, unit = 'd'`). 〔Unit〕
 
 ### Group C — Session advance and commit (R4 / R5 / 20's invariants)
 
@@ -580,7 +579,7 @@ Two scattered requests converge on one panel (UI Requirements rows 3 and 5). **T
 19. **GIVEN** a save with `floor = 16` (corrupt), **WHEN** skipping, **THEN** `RangeError('save-floor-out-of-range')` **propagates** (not swallowed) and the panel shows the original text (E10). 〔Integration〕
 20. **GIVEN** a save with `cleared = true`, **WHEN** `skip(8, 'h')`, **THEN** `outcome.stopReason = 'floor-cap'`, `simulatedSeconds = 0`, and **22 does not special-case it** (E7). 〔Integration〕
 21. **GIVEN** a save with `submittedBuild = null`, **WHEN** `skip(8, 'h')`, **THEN** the party walks to the boss floor and stops with `no-submitted-build`; 22 **never submits a build on the player's behalf** (E8 / R9). 〔Integration〕
-22. **GIVEN** `skip(604800)` (7 d) from `floor = 1`, **WHEN** it finishes, **THEN** `simulatedSeconds ≤ 42000` (`TIMEOUT_SEC = 60`) or `≤ 51000` (120), **and the panel shows both `skipSeconds` and `simulatedSeconds`** (F3 / E2). 〔Integration〕
+22. **GIVEN** `skip(21600)` (6 h) from `floor = 1`, **WHEN** it finishes, **THEN** `simulatedSeconds ≤ 21600`, **and the panel shows both `skipSeconds` and `simulatedSeconds`** (F3 / E2). **GIVEN** `skip(604800)` (7 d), **THEN** the result is **bit-identical** to `skip(21600)` (D-3: the excess is not counted), only `clamped` differs. 〔Integration〕
 
 ### Group F — Gating and unreachability (R7 / R8)
 

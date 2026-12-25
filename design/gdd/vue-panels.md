@@ -157,6 +157,29 @@ deep-equal slice is a bug, not an optimisation.**
 > value into a reactive proxy. Reserve `markRaw` for Phaser instances held in
 > component state. In dev, `Object.freeze` the map to catch accidental mutation.
 
+**R1b — The snapshot assembler: one function, named here, owned by nobody (N-8).**
+
+```ts
+// src/game/snapshot.ts — outside src/game/save/ and outside any system's slice
+snapshot(state: SliceMap, prev: SliceMap | null): SliceMap
+```
+
+`snapshot` builds the map a panel reads, and **preserves identity**: a slice whose
+value is `===` to the same key in `prev` is passed through as the *same object*;
+only a slice that changed gets a new reference. That is the only way R1's
+identity rule can hold — a `{...slices}` spread violates it by construction.
+
+| Field | Value |
+|---|---|
+| **Where it lives** | a module at the presentation seam (`src/game/snapshot.ts`), **not** a save slice and **not** inside a game system |
+| **Who owns it** | **nobody as a system** — it is a seam function, like the boot order in system 20's R13; it belongs to the composition root (`src/main.ts`) |
+| **Why not a system** | it owns no state and encodes no rule; giving it a slice or a GDD would make it a 26th rules system for a 12-line function |
+| **Why it must be named** | without it, eight call sites would each invent their own spread, and every one of them breaks R1 silently |
+
+> **N-8: no GDD named this before.** R1 requires per-slice identity, and system 20 owns `SliceMap` only as a *type* (system 1's); system 18 returns `state'`, not a snapshot. So the single most load-bearing rule in this system — reference identity — had **no implementation site**. It is written down here so the first story has somewhere to put it, and so a reviewer can check the `===` rule against a named function rather than against prose.
+
+> **C-2's `compose` is its natural neighbour.** `compose` folds one slice (`equip`) into its final form; `snapshot` decides which slices changed. They should live at the same seam and be tested together (`tests/unit/` — both are pure functions over plain data).
+
 **R2 — Intent goes through pure functions that exist; the UI writes no slice.**
 
 Every row below names a function **verified against its owner's GDD or the
@@ -787,7 +810,7 @@ failure mode, and no amount of easing fixes it.
 | **stance** | Three-way choice, always one selected; each stance labels the leg it feeds | 〔BLOCKED〕 | 👁 readable |
 | **essence** | Balance; dismantle 〔BLOCKED〕; tier-up (`forgeUpgrade`); directed purchase (`forgeSpec`) with preview (OQ9); **"tier-up does not raise armour penetration"** | `forgeUpgrade` / `forgeSpec` | 👁 readable |
 | **filter** | **Five** controls: rarity threshold, slot mask, attr mask, `minAttr` + `minValue`; **always shows the current band**; the "band 0 + legendary = never drops" warning | 〔BLOCKED〕 | 👁 readable |
-| **settings** | Two volume sliders + mute (**visible and persistent**) | `setVolume` / `setMuted` | 👁 readable |
+| **settings** | Two volume sliders, mute, and the **auto-open-chests toggle** (**visible and persistent**) | `setVolume` / `setMuted` / `setAutoOpenChests` (→ 20) | 👁 readable |
 
 > **The filter has five fields, not three.** System 9's `FilterPreset` is
 > `{minRarity, slots, attrs, minAttr, minValue}` and 9 explicitly says the numeric
@@ -1044,7 +1067,7 @@ own criterion; every edge case has one.
 | **OQ9** | **No preview function exists** for the directed affix purchase (`forgeSpec`), which 13 requires 25 to preview | `lead-programmer` + 13 | The essence panel's preview (R6 exception) |
 | **OQ10** | **Item lists have no stable identity** — 19 says items carry no unique id, so a discard splice gives wrong `v-for` rows and E2's no-remount rule cannot be satisfied | `systems-designer` + 19 | E2's AC and the bag grid |
 | **OQ11** | The **five missing write paths** (stance, dismantle, discard, filter, preview) have no exported function in any upstream GDD | `lead-programmer` + 14 / 19 / 9 / 13 | Five of R2's eleven actions |
-| **OQ12** | Does 25's settings panel owe the **auto-open-chests toggle**? 20 stores `session.autoOpenChests`, 21 reads it, and `gdd-cross-review-2026-12-24.md` C-10 records that no UI owns it — so 21's screen 2 is unreachable for every player | `ux-designer` + 20 / 21 | A dead screen; also needs a `session` writer (20) |
+| **OQ12** | ~~Does 25's settings panel owe the auto-open-chests toggle?~~ **✅ Resolved 2026-12-25 (C-10): yes, it lives here.** The settings panel gains a third control that writes `session.autoOpenChests` through system 20's writer. Without it, the default `true` makes 21's screen 2 unreachable for every player. | — | ✅ closed |
 
 > **OQ2 and OQ11 are the two that stop code.** OQ2 means a `.vue` file cannot pass
 > the build gate today; OQ11 means five of the eleven actions this system exists to

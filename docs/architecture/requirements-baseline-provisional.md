@@ -748,12 +748,25 @@
 | **N-6** | 启动契约参数错 | 改成 `simulate(state, elapsed, tuning)` 三参、接住返回的 `state'`、`present(outcome, queue)` 两参 | — |
 | **W-1** | `COMPANION_DAMAGE` 3 vs 10 | 系统 6 的旋钮表改成 **10**（系统 14 已裁定），不再是「临时值」 | — |
 
-**仍未做的（需要决策或跨三系统）**：
-- **N-5** — `advanceOneSecond`(10)、`accumulateChests`(11)、`applyOverflow`(13) 三个写者函数仍不存在。**这是三处新接口，形状要定**，不宜由架构阶段猜。
-- **N-8** — 快照组装者（`GameState → SliceMap`）仍无主。C-2 的 `compose` 是它的自然邻居，但没写进任何 GDD。
-- **N-9/N-10/N-11/N-12/N-13/N-14/N-15/N-16/N-17** — 仍在 §3-B，多数需要系统间协商。
-- **C-3/C-4/C-5/C-6/C-8/C-9/C-10** — 跨评审的其余阻塞，未动（C-8 的 unit 词表、C-9 的 BuildError 捕获、C-10 的自动开箱 UI owner 都还需要裁定）。
-- **`.en.md` 同步** — 3 个已改的 twin 正在同步中；`equipment-and-statblock`、`attributes-and-derived-stats`、`combat-resolution`、`state-envelope`、`counter-rng` **本来就没有 `.en.md`**（跨评审已记）。
+**第二轮修复（2026-12-25，用户裁定后）**：
+
+| # | 项 | 做了什么 |
+|---|---|---|
+| **C-8** | `checks[].unit` 两套词表 | 系统 15 改发机器码 `'damage'/'ms'/'milli‰/s'`（17 已定义），并把 `heal.actual` 从一个「符号」改成 `netDpsMilli`。中文只留在散文里 |
+| **N-9** | `grantXP` 两套签名 | 统一为五参形式（7 的 F2），删掉三参简写 |
+| **N-10** | `ilvl`/`floorIndex` 三个域 | 系统 9 的参数从 `floorIndex` 改名 `floor`（全局层号 1–15），与系统 4 的 band 内 0–4 不再同名；系统 3 补 `ilvl ∈ [1,100]` 校验，AC12 的第二半可执行 |
+| **N-11** | `BossDef` 缺 `stun`/`requiresAxis` | 系统 5 的消费清单改成读整行 `BossDef`；`requiresAxis` 是不存在的名字，由 `axis` 承担 |
+| **N-5** | 三个写者函数不存在 | 补 `advanceOneSecond`(10)、`accumulateChests`(11)、`applyOverflow`(13) 三个具名纯函数 |
+| **C-9** | `BuildError` 无人捕获 | 裁定由 **`src/main.ts` 启动路径**捕获；18 在缺席循环**之前**校验并抛，**不引入第七个 `stopReason`**（那会与 21 的 AC19/E2 冲突，18 自己也论证过） |
+| **C-10** | 自动开箱无 UI owner | 开关进 **25 的 settings 面板** → 20 的 `setAutoOpenChests` → 11 读取。同时补 20 的三条 `session` 写者（`settleAbsence`/`setAutoOpenChests`/`advanceSession`），让 21/22/25 不再直接赋值（W-6） |
+| **N-8** | 快照组装者无主 | 在 25 的 R1b 具名 `snapshot(state, prev)`，明确它是**接缝函数**不是系统，住在 `src/game/snapshot.ts`，归 `main.ts` |
+| **C-13/D-2** | Pillar 6 无上限可落实 | **改机制**：系统 9 的 R3b——`canWalk = false` 后不再有新战斗，因此不再有新抽取。与「败北也掉」(概念 161) **不冲突**：卡住之前的败北掉落照给，R3b 关的是卡住之后的新抽取 |
+| **D-3** | MVP 阈值无法证伪 | **离线收益封顶 6 小时**（`IDLE_GAIN_CAP_SEC = 21600`，系统 20）。≈9 层，到得了 Boss 10 但到不了 Boss 15，所以一次回归走不完全部内容 → 样本量 ≥ 2 次回归 |
+
+**仍未做**：
+- **N-12**（敌字段名 `periodMs` vs `period`）、**N-13**（`CombatEvent` 未定义）、**N-14**（`timeoutSec` 无主）、**N-15**（`XP_BASE` 40 vs 122）、**N-16**（`DiagnosisMismatch` 无处理器）、**N-17**（两个常量双份）—— 都还需要系统间协商。
+- **C-3**（`applyOverflow` 已补，但 `filteredOut` 通道仍无家）、**C-4**、**C-5**（宝箱 RNG 序数）、**C-6**（bag 迁移默认）。
+- **`.en.md`**：`game-concept`、`save-persistence`、`xp-and-levels`、`vue-panels`、`equipment-and-statblock`、`attributes-and-derived-stats`、`combat-resolution`、`state-envelope`、`counter-rng` 都**没有英文版**。
 
 ## §6 建议修复次序
 

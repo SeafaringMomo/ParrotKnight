@@ -115,7 +115,10 @@ interface SummaryView {
   floor: int;                          // outcome.floor，原样
   floorUnitLabel: string;              // 「层」
   stopSentence: string;                // R4 六句之一；非法值 → 原始字符串（E2）
-  elapsedLabel: string | null;         // 「离开 8 小时」，由 outcome.elapsedUsed 换算（18 的 UI 约束）；null 时整段不出现
+  elapsedLabel: string | null;         // 由 outcome.elapsedUsed 换算；null 时整段不出现
+  cappedNote: string | null;           // D-3: 缺席超过 IDLE_GAIN_CAP_SEC 时的一行说明，否则 null
+
+> **D-3 的两行分工（2026-12-25）。** 缺席最多只有 6 小时计入进度（系统 20 的 `IDLE_GAIN_CAP_SEC`）。所以当玩家离开 10 小时时，`elapsedLabel` 不能只写「离开 10 小时」——那会让玩家以为后 4 小时算了却没给东西，或者给了却被吞了。`elapsedLabel` 写**实际计入**的时长（「计入 6 小时」），`cappedNote` 写**差额说明**（「你离开了 10 小时；超过 6 小时的部分不计入进度」）。`cappedNote === null` 当且仅当 `absent ≤ IDLE_GAIN_CAP_SEC`。**这两行都不参与诊断行**（诊断行只说失败轴）。
   essenceGained: int;                   // 原样，含 0
   bagDelta: int;                        // 原样；> 0 才渲染
   bagRowVisible: boolean;               // bagDelta > 0
@@ -322,11 +325,11 @@ closingScalar = {
 
 **R11 — 面板永不重复显示同一次缺席。**
 
-`session.absenceSettled`（**已落地**，系统 20 的 R10/R11 定义了它；**不是旧稿说的「未落地」**）是判据：屏 2 结束（或空队列时屏 1 关闭）后置真并落盘，下次启动看到真就不显示面板。**否则玩家重开游戏会反复看到同一次缺席的奖励**——而这同时会**重复开箱**：第二次进入屏 2 时队列已空，但若队列有残留（R6 的中断情形），会重复发放。
+`session.absenceSettled`（**已落地**，系统 20 的 R10/R11 定义了它；**不是旧稿说的「未落地」**）是判据：屏 2 结束（或空队列时屏 1 关闭）后**经 20 的 `settleAbsence(session)`** 置真并落盘（C-10/W-6：21 不直接赋值），下次启动看到真就不显示面板。**否则玩家重开游戏会反复看到同一次缺席的奖励**——而这同时会**重复开箱**：第二次进入屏 2 时队列已空，但若队列有残留（R6 的中断情形），会重复发放。
 
 > **已读标记在屏 2 结束（或空队列直接关闭）时置位，不在屏 1 结束时。** 见 E9：中途关闭会丢掉没开的箱，所以标记不能提前。这与 20 的 R11 一致。
 
-> **〔BLOCKED：X2 复位钩子缺失〕** 20 从未在新缺席开始时把 `absenceSettled` 置回 `false`（全仓搜索无匹配；20 的 R4 只推进 `currentSessionId`）。**迁移后它恒为 `true`，面板永不出现。** 修法：20 的 R11 补「检测到新缺席 → `absenceSettled = false`」。**这是 20 的缺陷，21 记录并依赖它。**
+> **✅ X2 已闭合（2026-12-25）。** 20 的 `advanceSession(session, now)`（其 R11b）在检测到新缺席（`absent > ABSENCE_THRESHOLD_SEC`）时把 `absenceSettled` 置回 `false`，并推进 `currentSessionId`。**面板不再「迁移后永不出现」。** 21 经 `settleAbsence(session)` 置真、经 20 的复位置假，两者都走 20 的写者，21 自己不赋值。
 
 **R12 — 面板不显示物品列表。**
 
@@ -360,7 +363,7 @@ closingScalar = {
 |---|---|---|---|
 | **18** offline-simulation | **硬** | `AbsenceOutcome` 全 10 字段（floor/stopReason/essenceGained/bagDelta/failedAxes/elapsedUsed/roomsDone/lossesAtStop/floorsAdvanced/overflowCount）；`null` 语义 | ✅ 18 已列本系统为下游；⚠ 缺 `axesFromLastAbsence` 标志——见 X10 |
 | **17** failure-diagnosis | **硬** | **仅** `axes` / `axis` / `gap` / `unit`（不读 `notes`） | ✅ 17 第 655 行已声明 |
-| **20** save-persistence | **硬** | `session.absenceSettled`（R11）、`session.autoOpenChests`（E11） | ⚠ 20 已列本系统为下游；⚠ `absenceSettled` 复位钩子缺失——见 X2 |
+| **20** save-persistence | **硬** | `session.absenceSettled`（R11）、`session.autoOpenChests`（E11） | ✅ 20 已列本系统为下游；✅ `absenceSettled` 复位钩子由 20 的 `advanceSession` 提供（X2 已闭合 2026-12-25） |
 | **1** state-envelope | **软** | 无直接接口；`Chest` 若加字段需走它的迁移链（经 11/20） | ⚠ 间接——见 X5 / X5b |
 | **11** chest-system | **硬** | `openChest(chest, chest.lootBand, floor)`；`consumeChests(chests, n)`（**不存在**）；`chests.queue` 形状 | ⚠ 见 X3 / X5 / X5b / X6 |
 | **9** loot-and-auto-pickup | **硬（经 11 间接）** | `openChest` 内部的 `dropOne` 产物——**21 不直调 9** | ✅ 经 11 |
@@ -581,7 +584,7 @@ closingScalar = {
 |---|---|---|---|
 | **18** offline-simulation | **硬** | `AbsenceOutcome` 全 **10** 字段；`null` 语义 | ✅；⚠ 缺 `axesFromLastAbsence` 布尔（X10） |
 | **17** failure-diagnosis | **硬** | **仅** `axes` / `axis` / `gap` / `unit`（其 F4 明令不读 `notes`） | ✅ 17 第 655 行已声明 |
-| **20** save-persistence | **硬** | `session.absenceSettled`、`session.autoOpenChests` | ✅ 已设计；⚠ `absenceSettled` 复位钩子缺失（X2） |
+| **20** save-persistence | **硬** | `session.absenceSettled`、`session.autoOpenChests` | ✅ 已设计；✅ 复位钩子在 20 的 `advanceSession`（X2 已闭合） |
 | **1** state-envelope | **软** | 无直接接口；`Chest` 加字段需走它（经 11/20） | ⚠ 间接（X5 / X5b） |
 | **11** chest-system | **硬** | `openChest(chest, chest.lootBand, floor)`；`consumeChests(chests, n)`（**不存在**）；`chests.queue` 形状 | ⚠ X3 / X5 / X5b / X6 |
 | **9** loot-and-auto-pickup | **硬（经 11 间接）** | `openChest` 内部的 `dropOne`；**21 不直调 9** | ✅ |
@@ -742,11 +745,11 @@ closingScalar = {
 
 18 原写「缺席结束一次性自动开箱」，改后「只累积，开箱归 21」。**已同步 18 的 R8/UI 约束/Group F 的 AC24–26/X8/下游表。** ✅ 双向一致。
 
-**X2 — 「本次缺席已结算」标记：已落地，但复位钩子缺失。**
+**X2 — 「本次缺席已结算」标记：已落地，复位钩子也已补齐（2026-12-25 闭合）。**
 
-`session.absenceSettled` 与 `session.autoOpenChests` **都已存在于系统 20**（save-persistence.md 的 R10，S 片 v2，迁移默认 `true`）。**旧稿称「未落地」是错的**——它们落地了。**缺的是复位**：全仓没有任何一处在新缺席开始时把 `absenceSettled` 置回 `false`（20 的 R4 只推进 `currentSessionId`），所以迁移后它恒为 `true`，面板永不出现。
+`session.absenceSettled` 与 `session.autoOpenChests` **都已存在于系统 20**（save-persistence.md 的 R10，S 片 v2，迁移默认 `true`）。**旧稿称「未落地」是错的**——它们落地了。**曾经缺的是复位**：旧稿全仓没有一处在新缺席开始时把 `absenceSettled` 置回 `false`，所以迁移后它恒为 `true`，面板永不出现。
 
-**归属**：系统 20 的 R11 补「检测到新缺席 → `absenceSettled = false`」。**21 只读、只在其结束时置真，不拥有复位。**
+**✅ 修好了（C-10/W-6）。** 系统 20 现在有 **`advanceSession(session, now)`**（其 R11b）：检测到新缺席（`absent > ABSENCE_THRESHOLD_SEC`）时把 `absenceSettled` 置回 `false` 并推进 `currentSessionId`。**21 经 `settleAbsence(session)` 置真、经 20 的 `advanceSession` 复位置假，两个方向的写都走 20 的写者，21 自己不赋值。** 面板不再「迁移后永不出现」。
 
 **X3 — 系统 11 自身有两套矛盾的 RNG 模型（本会话发现）。**
 

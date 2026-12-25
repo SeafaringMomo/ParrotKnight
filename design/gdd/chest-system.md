@@ -133,7 +133,7 @@ BOSS_CHEST_RARITY = { 0: 'rare', 1: 'epic', 2: 'legendary' }
 | 模式 | 何时发生 | 效果 |
 |---|---|---|
 | **手动** | 玩家点「开一个」或「全部打开」 | 按队列顺序逐个开，每箱按 R4 产出 |
-| **自动** | 概念第 69 / 76 行承诺的设置 | 累积时即开，产物直接进背包 |
+| **自动** | 用户设置（`session.autoOpenChests`，由 25 的 settings 面板写、20 的写者落盘） | 累积时即开，产物直接进背包 |
 
 **两种模式必须产生相同内容**：自动模式不能在累积时抽一套、手动模式再抽一套。做法是**开箱在同一个固定 tick 位置发生**（见 R8），模式只决定「谁来触发」。
 
@@ -168,6 +168,21 @@ Chest = { eventId: uint32, tier: int }   # tier ∈ {1,2,3} -> 产 1/2/3 件
 | Boss 失败 | — | `pending` 不变 | 无 Boss 箱；**只是延迟，不扣已有库存** |
 | 玩家开箱 | 手动或自动 | 该箱移出集合 | 按 R4 产出物品；`cursor` **不推进** |
 | 离线推进 | `stepChests(elapsedSeconds)` | `queue` 变化 | 与在线同一条函数；只读整数秒 |
+
+**R9 — `accumulateChests` 是 `chests` 片的唯一累积写者（N-5）。**
+
+```ts
+accumulateChests(chests: ChestsSlice, cursor: uint32, dueCount: int, lootBand: int)
+  -> { chests: ChestsSlice, cursor: uint32, added: int }
+```
+
+`dueCount` 是**本次要新增的箱数**（调用方用 `scheduledChests` 求累计应得、再减去已排定，只传增量）。函数对每个新箱调 `allocEvent(cursor)` 拿 `eventId`，按 `CHEST_TIER_WEIGHTS` 掷 `tier`，追加到 `queue`，并**把 `lootBand` 存在箱上**（系统 21 的 X5：一个在 band 0 累积、回到 band 2 才开的箱必须按 band 0 出内容）。
+
+- `dueCount = 0` → 原样返回（同引用），`cursor` 不动。
+- 队列到 `CHEST_CAP` 后**停止追加且不分配 `eventId`**（R1/R5：被丢弃的箱不推进 cursor）。
+- 不读时钟、不读系统 16 的停滞状态；`lootBand` 由调用方传入。
+
+> **为什么必须有这个函数（N-5）。** 系统 18 的调用链写了 `accumulateChests(chests, cursor, dueCount)`（`offline-simulation.md:99,123,127`），但本系统只有 `stepChests(elapsedSeconds)`——**名字和形状都不是同一个东西**。`stepChests` 收的是「经过多少秒」，它无法表达 18 需要的「只补这几箱」的增量语义（18 显式警告：每 tick 喂累计秒会重复累加，`t=2160→1、2161→2、4320→4`）。两者分工：`scheduledChests` 求应得数，`accumulateChests` 只做增量追加。
 
 **`pending` 的清除时机**：Boss 箱被开走后 `pending = null`；若玩家带着未开的 Boss 箱离开本层（通过即离开），该箱**保留**直到被开——「每层一次」是**产出**约束，不是**持有**约束。
 
@@ -549,7 +564,7 @@ bossChest(lootBand) -> rarity
 | # | 文档 | 改动 | 状态 |
 |---|---|---|---|
 | **X1** | `game-concept.md` 第 76 行 | 「宝箱三档」首次获得定义：**按件数 1/2/3**，权重 `[60,30,10]` | ✅ 本文件即定义处 |
-| **X2** | `state-envelope-and-migrations.md` 第 120 行 | `chests` 片的字段需从 `queue`、`pending` 扩为含 `autoOpen`（概念第 69/76 行承诺的自动开启设置） | ❌ **未落地** |
+| **X2** | `state-envelope-and-migrations.md` 第 120 行 | ~~`chests` 片需含 `autoOpen`~~ **✅ 已闭合 2026-12-25（C-10）：设置住在 `session.autoOpenChests`（20 拥有，已在其 v2 片里），不进 `chests` 片。** 本系统只**读**它，不写 | ✅ 已闭合 |
 | **X3** | `loot-and-auto-pickup.md` R4 | 该行写 `dropCount(floor) = floor.lootTable.dropMultiplier`，而 D4 已裁定 `lootTable` 不存在、改为系统 9 自持 `LOOT_BY_BAND[lootBand]`。**D4 的裁定未落到 R4 正文**，只写进了 Open Questions。 | ❌ **未落地**（系统 9 的既有缺陷） |
 | **X4** | `loot-and-auto-pickup.md` AC8 | 该 AC 仍写「`dropOne` 推进 `cursor` 3 次」，D1 已裁定为「`allocEvent` 一次 + `index` 0/1/2」。**本系统 F3 按 D1 的裁定写**，但系统 9 正文未改。 | ❌ **未落地**（系统 9 的既有缺陷） |
 
@@ -679,7 +694,7 @@ bossChest(lootBand) -> rarity
 
 | # | 问题 | 阻塞什么 | 何时能答 |
 |---|---|---|---|
-| **OQ1** | **`autoOpen` 在信封里没有家。** `chests` 片只登记 `queue`、`pending`（X2）。概念第 69/76 行承诺「可自动或手动开启」，但没有任何字段存这个设置。 | R7 的自动模式能否持久化 | 信封编辑时（X2） |
+| **OQ1** | ~~`autoOpen` 在信封里没有家。~~ **✅ 已闭合 2026-12-25（C-10）：`session.autoOpenChests`（系统 20 的 v2 片字段，默认 `true`）。** 本系统读它；写者是 20 的 `setAutoOpenChests`，UI 是 25 的 settings 面板。R7 的自动模式因此可持久化，21 的屏 2 也不再不可达 | ✅ 已闭合 |
 | **OQ2** | **Boss 箱的件数未定。** 本系统只定了它的**稀有度**（F4），没定它开几件。按「比平行箱好」的逻辑应 ≥ 2 件，但没有依据。 | Boss 箱的强度 | Stage A 或与系统 9 一起定 |
 | **OQ3** | **`BOSS_CHEST_RARITY` 的「主导稀有度上一档」是构造规则还是事后观察？** 当前表（rare/epic/legendary）是我按 band 的主导档推的。若系统 9 的权重表在 Stage A 调整，这张表要跟着重算——需要一个可执行的规则，不是三个硬编码值。 | 权重表变动时的可维护性 | 系统 9 复审时 |
 | **OQ4** | **`CHEST_TIER_WEIGHTS = [60,30,10]` 无依据。** 它让箱均 1.5 件，但没有测量支撑。 | 箱均件数与宝箱存在感 | Stage A |

@@ -302,6 +302,8 @@ The derivation procedure is defined as:
 deriveAffixes(baseId, rarity, ilvl, affixSeed):
     if rarity not in RARITY or baseId not in TABLE: return null   # unknown input, see Edge Cases
     if not isUint32(affixSeed): throw RangeError                  # see isUint32 below
+    if not (Number.isInteger(ilvl) and 1 <= ilvl and ilvl <= 100):
+        throw RangeError('ilvl-out-of-range')                     # N-10: domain 1–100, see F1's variable table
 
 # ── 1. deterministic hash (FNV-1a 32-bit, Math.imul) ────────────
     h = 0x811C9DC5
@@ -345,6 +347,8 @@ deriveAffixes(baseId, rarity, ilvl, affixSeed):
         else:             result[attr] = pts
     return result
 ```
+
+> **The `ilvl` domain check was added by N-10 (2026-12-25).** System 9's AC12 always required `makeItem(…, ilvl=0/101)` to throw `RangeError`, but this system only validated `affixSeed`, so that half of the AC was permanently blocked. With `ilvl ∈ [1,100]` added (the domain F1's variable table already declares), AC12's second half is executable. **MVP only uses 1–15** (global floor numbers); 1–100 is headroom for Alpha's 100 floors.
 
 > **`isUint32` must explicitly reject `-0`.** Definition: `isUint32(x) = Number.isInteger(x) && x >= 0 && x <= 0xFFFFFFFF && !Object.is(x, -0)`. The bare `Number.isInteger(x) && 0 ≤ x ≤ 0xFFFFFFFF` **accepts `-0`** (`Number.isInteger(-0)===true`, `-0>=0===true`), so AC4's required `RangeError` could not hold.
 

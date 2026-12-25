@@ -180,13 +180,17 @@ checks: [
 
 | Leg | `actual` | `threshold` | `unit` | Test |
 |---|---|---|---|---|
-| `survival` | `taken(window)` | `playerMaxHp` | damage | `actual < threshold` |
-| `ttk` | `netTTKms` (or `∞`) | `resolveTimeoutSec × 1000` | ms | `actual ≤ threshold` |
-| `heal` | the sign of `bossHp × 1000 / netDpsPermille` | `0` | — | net output > 0 |
+| `survival` | `taken(window)` | `playerMaxHp` | `'damage'` | `actual < threshold` |
+| `ttk` | `netTTKms` (or `'INFINITY'`) | `resolveTimeoutSec × 1000` | `'ms'` | `actual ≤ threshold` |
+| `heal` | `netDpsMilli` (net output, may be negative) | `0` | `'milli‰/s'` | `actual > threshold` |
+
+**`unit` is a machine code, not a Chinese label (C-8, 2026-12-25).** The three values are the closed set `'damage' | 'ms' | 'milli‰/s'`, defined by system 17's `export type Unit` **with the same names and values**. System 15 is the **producer**, 17 the **consumer**, and both must emit the same strings — the old draft emitted Chinese here (`伤害`/`毫秒`/`毫‰/秒`), while 17's R10 bit-exact cross-check, AC39 and 21's formatter were all built on the machine codes, so the three could never meet. **Chinese lives only in prose, never in data.**
+
+> **`heal`'s `actual` is `netDpsMilli`, not a sign (C-8).** The old draft wrote the sign of `bossHp × 1000 / netDpsPermille` and left `unit` blank — but this file's F3, AC14–17 and 17's AC12 (`heal.actual === -12916`) all use `netDpsMilli`. A sign can neither be rendered as the diagnosis screen's "actual value" nor cross-checked bit-exactly against 17. **Keep the signed milli-per-mille-per-second integer, unit `'milli‰/s'`.**
 
 **Every leg must give both `actual` and `threshold`** (user ruling 2026-12-07). This is systems-index line 29's hard requirement: **if 15's signature has no evidence field, 17 does not exist**.
 
-> **`survival`'s `actual` is damage, not milliseconds.** System 4 F6 already hit this trap (`takenMs` renamed `damageTaken`). **This system keeps the damage unit**, and hard-codes the unit field to `伤害` so an implementer cannot put it into a millisecond variable.
+> **`survival`'s `actual` is damage, not milliseconds.** System 4 F6 already hit this trap (`takenMs` renamed `damageTaken`). **This system keeps the damage unit**, and hard-codes the unit field to `'damage'` so an implementer cannot put it into a millisecond variable.
 
 **R6 — The judgement window is chosen by `axis`; two different windows is not a typo.**
 
@@ -402,7 +406,7 @@ passed = netDpsMilli > 0
 | `bossDef.healPerSec` | int | 0–999 | system 4 | boss healing per second |
 | `netDpsMilli` | int | negative–positive | calculated | net value |
 
-**Output Range:** `actual = netDpsMilli`, `threshold = 0`, unit `毫‰/秒`.
+**Output Range:** `actual = netDpsMilli`, `threshold = 0`, `unit = 'milli‰/s'`.
 
 **Example:** `glass` vs Boss 10 (`POW 70, SPD 50, armor 12, healPerSec 120`):
 
@@ -668,7 +672,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 Its only visual relevance is **the data shape the diagnosis screen needs** (see UI Requirements), and that is system 17 / 25's job. This system draws no lines, plays no sound, produces no particles.
 
-> **One constraint for art (not a requirement).** The diagnosis screen shows three legs' "actual / threshold" at once, so this system's `checks[]` **must carry a `unit` field** (`伤害` / `毫秒` / `毫‰/秒`). This exists so the UI layer does not have to guess units — a screen that renders both 585 and 580 as "585" is useless.
+> **One constraint for art (not a requirement).** The diagnosis screen shows three legs' "actual / threshold" at once, so this system's `checks[]` **must carry a `unit` field** (machine codes `'damage'` / `'ms'` / `'milli‰/s'`; Chinese lives only in prose). This exists so the UI layer does not have to guess units — a screen that renders both 585 and 580 as "585" is useless.
 
 ## Game Feel
 
@@ -690,7 +694,7 @@ Its only visual relevance is **the data shape the diagnosis screen needs** (see 
 
 1. **Show all three legs, failing ones first, but never hide the passing ones** — showing only failures leaves the player not knowing which leg has headroom
 2. **Show both `actual` and `threshold`**, not just a "short by 27"
-3. **Show the unit** (`伤害` / `毫秒` / `毫‰/秒`) — the three legs have different units, and mixing them misleads
+3. **Show the unit** (mapped from the `unit` machine code to localized text) — the three legs have different units, and mixing them misleads
 4. **`INFINITY` must render as "cannot be killed", not a large number**
 
 **Forbidden UI behaviour**:
@@ -839,7 +843,7 @@ Its only visual relevance is **the data shape the diagnosis screen needs** (see 
 | **OQ2** | **Does system 4's F6 three-wall sweep (11,329 builds) count the companion?** System 14's X3/OQ1 already raises the same question: `COMPANION_DAMAGE = 10` raises player DPS by 74%. This system uses the timeline model, but **the sweep's conclusion was derived on the old model**. Does it need re-running under the new one? | Pillar 4 condition 2's evidence | at system 4's re-review (**high priority**) |
 | **OQ3** | **A stance changes the verdict in only 20% / 2% / 7% of builds (B10 only 2%).** That makes "a different best stance per boss" numerically very weak. Is this system's evidence too honest, or was system 4's B10 survival leg never binding in the first place (system 14 already recorded B10's clear defect: `glass` passes with no stance at all)? | Pillar 5's stance judgement surface | Stage A |
 | **OQ4** | **Is `TTK_SEARCH_CAP_PERMILLE = 2000` enough?** If a legitimate build's net TTK exceeds twice the timeout it is reported as `INFINITY` (unkillable) when it is merely slow. The slowest legitimate build needs measuring. | E12's correctness | Stage A |
-| **OQ5** | **Who catches `BuildError`?** This system throws it, but both system 16 (losses) and system 21 (summary screen) call it. If the catchers differ, E7's "an error is not a failure" leaks somewhere. | error-handling consistency | when systems 16 / 21 are designed |
+| **OQ5** | ~~Who catches `BuildError`?~~ **✅ Ruled 2026-12-25 (C-9): `BuildError` is caught by `src/main.ts`'s startup path, not 18.** On the offline path `resolveBoss` is only called inside 10's `advanceOneSecond`; 18 validates the build **before** the absence loop and throws `BuildError` immediately if invalid (same category as its corrupt-save handling: invalid input, not an absence outcome — see 18's E series). `main.ts`'s startup path catches it and hands the message to 25 to show "the build in the save contradicts itself, please resubmit". The online submit path is caught by the same `main.ts` submit handler. **16 and 21 do not catch it** — what they receive is always an already-judged or already-named result. **No seventh `stopReason`** — that would conflict with 21's AC19 and E2, and 18 already argues a corrupt save should not be an absence outcome. | error-handling consistency | ✅ closed |
 | **OQ6** | **Should the `points` legality check live here?** R3 says this system is the only pure function that sees both `block` and `points`, but system 12's OQ4 points out the conservation law spans two slices and the real checkpoint belongs in the envelope's `parse`. This system's check is a **runtime backstop**, not the authority. Who owns the authority? | system 12's OQ4 | when the envelope is designed |
 
 **Three things that are not open questions**:

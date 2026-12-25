@@ -20,6 +20,25 @@
 1. **水龙头（faucet）—— 把物品变成 essence。** 两条通道：**溢出自动拆解**每 200 件记 1（整数累加器），**手动拆解**一件给 1——但**只限本会话新拾取的物品**。跨回归留在背包里的物品按溢出价计。这条「按出处定价」是 Pillar 6 的机制核心：只区分「手动 vs 溢出」不够，因为挂机产出的物品也能手动拆（系统 3 第 142 行）。
 2. **水槽（sink）—— 把 essence 变成确定性改动。** **升档**（提升 `k` 上限与词条池层级）与**定向买词条**（玩家指定属性与点数）。两条都**不抽奖**（概念第 585 行明确「不做随机 reroll」）。
 
+**R10 — `applyOverflow` 是 `essence` 片的唯一写者函数（N-5）。**
+
+```ts
+applyOverflow(essence: EssenceSlice, n: int, provenance: Provenance)
+  -> { essence: EssenceSlice }
+
+interface EssenceSlice { value: int; accumulator: int }   // accumulator ∈ [0,199]
+type Provenance = 'thisSession' | 'carriedOver';
+```
+
+分两条通道，与系统 3 的 `manualDismantleValue` 一致：
+
+- `thisSession` → `value += n × 1`，`accumulator` **不动**（手动拆解走的是这一条）。
+- `carriedOver` → 调系统 3 的纯函数 `overflowYield(accumulator, n)`，把返回的 `essence` 加到 `value`、`remainder` 写回 `accumulator`。
+
+`n = 0` → 同引用返回。**每批事件调用一次，不是逐件一次**（整数累加器）。
+
+> **这个函数此前不存在（N-5），而三个调用方已经在用它。** 系统 18 的调用链写 `applyOverflow(essence, n, provenance)`（`offline-simulation.md:104,324`，其 X15）、系统 21 的屏 2 每个溢出事件调一次（`return-summary-panel.md:216`）。本系统此前只有**纯公式** `overflowYield`（归系统 3）和「我是唯一写者」的散文——**没有任何可调用的写者函数**。`applyOverflow` 是那个缺口：它是 `essence` 片唯一的变更点，把纯公式与写权接在一起。
+
 **它是 `essence` 片的唯一写者。** 系统 3 的 `overflowYield(acc, n)` 是纯函数，只返回增量与余数；**只有本系统写 `essence.value` 与 `essence.accumulator`**（系统 3 第 410 行的裁决）。任何其它系统只能读。
 
 **它明确不拥有**：等级与 XP（→ 7）、属性合成（→ 5）、物品形状与派生（→ 3）、掉落概率（→ 9）、背包上限（→ 19）、拆解价值的**形状**（→ 3 的 F5 冻结；本系统只持有**最终数值**）。

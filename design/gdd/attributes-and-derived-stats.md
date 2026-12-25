@@ -132,7 +132,7 @@ stunMs_effective = ceil(stunMs_base × (1 − ccReduction))    ← 或等价的�
 | 玩家自身的有效配装 | 基础值 + 升级点（系统 12）+ 装备（系统 8） | 系统 6 算玩家输出与挨打；系统 15 构造墙 |
 | 装备预览/比较 | 同上，但换入候选装备 | UI 比较列（系统 25） |
 | 敌人 | **不适用**——敌人不用这五个属性 | 系统 4 直接给 `armor`/`hp`/`damage`/`period`/`incomingPEN`/`stun` |
-| Boss | **不适用**——同上，但多一个 `requiresAxis` 声明 | 系统 15 |
+| Boss | **不适用**——同上；`BossDef.axis` 代替 `requiresAxis` | 系统 4（`BossDef`，见其 R6） |
 | 随从 | 独立的一组，由系统 14 决定是否共享 | 系统 6 |
 
 > **这张表不是"状态机"，是一份消费约定。** 敌人与 Boss 刻意**不用**这套属性，因为 Pillar 5 要求墙是构造性的：如果 Boss 也有 STR/VIT，调 Boss 的数值就能让玩家过关，"未改配装 5/5 必败"就不再成立。这条边界写在 §Dependencies。
@@ -430,7 +430,7 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 |---|---|---|
 | **6 combat-resolution** | **硬** — 没有派生值就没有战斗 | 入：`damage(POW, enemyArmor, PEN)`、`atkPeriodMs(SPD)`、`maxHp(HP)`、`DR(VIT, incomingPEN)`、`ccReduction(RES)` 与 `stunMs_eff(RES, stunMs_base)`。出：无（6 消费完就结束） |
 | **8 equipment-and-statblock** | **硬** — 双向 | 出：`BASE_ATTRS`（`12/10/8/10/10`）与 `pct` 的千分比语义，供 8 的 `compose` 折入 `flat`（C-2）。入：8 产出的 `flat` **已是最终五属性**，F5 只做乘算与钳制。8 **不得**输出派生值 |
-| **15 boss-build-check** | **硬** — 墙的构造条件由派生值定义 | 入：玩家的一整套派生值 + Boss 的 `{armor, hp, damage, period, incomingPEN, stun, requiresAxis}` |
+| **15 boss-build-check** | **硬** — 墙的构造条件由派生值定义 | 入：玩家的一整套派生值 + Boss 的 `BossDef` 整行（`{axis, hp, damage, periodMs, armor, incomingPEN, healPerSec, resolveTimeoutSec, checks[], presentKey}`，见系统 4 的 R6）。**`requiresAxis` 不是字段**——旧稿这里多写了一个不存在的名字；它所表达的「这面墙考什么轴」由 `axis` 与 `checks[]` 承担（N-11） |
 | **17 failure-diagnosis** | 软 — 17 读 15 的 evidence，不直接读本系统 | 间接：17 的"失败的轴"必须能映射回五属性之一 |
 | **18 offline-simulation** | **硬** — C-3 要求它重放本系统 | 入：同样的纯函数，1 秒 tick。**18 不得自己实现属性数学** |
 | **25 vue-panels**（Stage B） | 软 — UI 只展示不计算 | 入：五个派生值 + 五个原始值 |

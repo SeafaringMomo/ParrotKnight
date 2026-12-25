@@ -84,7 +84,7 @@ But filtering has a cost too: under epic+ only **32.25 items/traversal** pass (6
 **R1 — Drops are triggered by the combat-resolution event, once per battle; defeat drops too.**
 
 ```
-onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)
+onCombatResult(seed, outcome, floor, lootBand, cursor, filter)
     -> { drops[], filteredOut, cursor }
 ```
 
@@ -134,6 +134,31 @@ band 2: [250000, 420000, 280000, 50000]     common 25% · rare 42% · epic 28% �
 > **Zero weights no longer occur.** The old boundary table said "a single tier weight of 0 → that tier never appears (legal)", while system 2's `weightedPick` requires every entry ≥ 1 and throws `weights-invalid` for `[0,…]`. Both cannot hold. Now **turning a tier off = shortening the table** (band 0's length is 2), and system 2's validation needs no change at all.
 
 > **Whether band 1 emits epic is still open (OQ6).** System 3's OQ1 asks "does band 1 emit epic? recommending common/rare only"; system 4 line 162 cites it as "band 0 emits common/rare only". Both agree on band 0; they **disagree on band 1**. This version keeps band 1's 11% epic (because band 1's armor range 8–16 straddles the PEN crossover at 12.5, so PEN gains or loses within band 1 — precisely the "situational, not free multiplier" system 3 asked for), and records it as OQ6 rather than answering for system 3.
+
+**R3b — Regular drops stop while stalled; only the boss chest can change the answer (C-13/D-2, 2026-12-25).**
+
+```
+onCombatResult(seed, outcome, floor, lootBand, cursor, filter):
+    if not canWalk(progression):        # system 16: false after 5 consecutive losses
+        return { drops: [], filteredOut: 0, cursor }   # no draw, no cursor advance
+    ... normal drops ...
+```
+
+**While the party is stalled at a wall, regular drops emit nothing at all.** Not a lower probability — **zero**.
+
+| State | Regular drops | Boss chest | Meaning |
+|---|---|---|---|
+| Still walking (`canWalk = true`) | normal | on reaching a boss floor | judgement material comes from progress |
+| Stalled at the wall (`canWalk = false`, 5 losses) | **zero** | available on every submission (`maySubmit` unrestricted) | the only new shapes come from your judgement |
+| Cleared (`cleared = true`) | zero | — | content over |
+
+> **This is where Pillar 6's "you cannot grind your way to the answer" actually lands (C-13).** Every prior cap — `level_cap` on XP, `lootBand` on the **distribution** of obtainable shapes, `CHEST_CAP` on chests — capped **rate, not cumulative probability**. The wall wants a **specific shape** (the design's own witness is Boss 5's k=1 all-HP common), every draw is i.i.d., so `P(getting the answer)` is strictly monotone in the **number of draws**. A three-day absence draws about three times as often with the same distribution, so **returning later is strictly better until that shape drops**. No frequency cap can fix this, because a frequency cap only changes "how many per second", not the bound on "draws until it drops".
+>
+> **"Zero" is the only value that fixes it.** Once stalled the player draws nothing at all, so the extra draws "one more day of idling" buys are **exactly 0**. That turns Pillar 6 from "waiting longer yields less" into "waiting longer **yields zero in the dimension that decides the wall**" — the latter is what the concept asks for.
+>
+> **The cost, and why it is justified.** While stalled there is no regular loot, only XP (13's overflow channel also stops, because overflow is drop-triggered). This is **intentional**: Pillar 1 says failure costs only time and loot, and what is paid here is "no more free loot". The player still has two routes — free respec to change the build, and the new shapes the boss chest gives — and both require judgement.
+
+> **Why `canWalk` rather than counting "how many draws this band has had".** A counter needs a new save field, and "N draws" is an invented number; `canWalk` is a criterion system 16 already has (5 consecutive losses), and it **is itself the signal that "this answer is wrong"**. Gating on an existing signal is far less likely to collide with system 16's loss-streak semantics than introducing a new counter.
 
 **R4 — One relative multiplier per band scales drop frequency.**
 
@@ -255,7 +280,8 @@ bag slice: version 2 → 3
 |---|---|---|
 | **2** counter-rng | `allocEvent` (returns `{eventId, nextCursor}`), `nextUint32(ctx)`, `weightedPick(h, w)` | R2's samples; F3's threshold |
 | **3** item-and-affix-model | `makeItem`, `deriveAffixes`, `slot(baseId)`, `RARITY_RANK`, `BASE_TABLE` | F2 generation; R5/R6 filter decision |
-| **4** floor-and-boss-definitions | `lootBand`, `floorIndex`, `FLOOR_COUNT`/`BOSS_FLOORS` | R3 weight table; F2's `ilvl` |
+| **4** floor-and-boss-definitions | `lootBand` | R3 weight table; F2's `ilvl` uses the global `floor`, **not** system 4's band-local `floorIndex` |
+| **16** run-progression-stall-and-band-gate | `canWalk(progression)` | R3b's stall gate (C-13): regular drops are zero while `canWalk === false` |
 | **15** boss-build-check (soft) | the boss wall's construction (`resolveBoss` thresholds) | Not called directly; the Player Fantasy's "what shape Boss 10 needs" comes from 15/17 |
 | **17** failure-diagnosis (soft) | presentation of numbers like "net output > 0" (`boss-build-check.md:183`) | The Player Fantasy depends on it to present thresholds |
 
@@ -309,7 +335,7 @@ rollRarity(h, lootBand) -> rarity
 ### F2 — Drop one
 
 ```
-dropOne(seed, eventId, lootBand, floorIndex) -> Item
+dropOne(seed, eventId, lootBand, floor) -> Item
 
   rarity    = rollRarity(hash32(seed, RNG_DOMAIN.LOOT, eventId, 0), lootBand)
   slot      = SLOT[hash32(seed, RNG_DOMAIN.LOOT, eventId, 1) mod 3]     # ['weapon','armor','charm']
@@ -317,7 +343,7 @@ dropOne(seed, eventId, lootBand, floorIndex) -> Item
 
   basePool = BASE_TABLE[lootBand][slot]                  # system 3's data
   baseId   = basePool[affixSeed mod basePool.length]
-  return makeItem(baseId, rarity, floorIndex, affixSeed)  # spec omitted = derive from seed
+  return makeItem(baseId, rarity, floor, affixSeed)  # spec omitted = derive from seed
 ```
 
 **Variables:**
@@ -327,13 +353,13 @@ dropOne(seed, eventId, lootBand, floorIndex) -> Item
 | `seed` | uint32 | 0 … 2³²−1 | save `meta` | root of all drop samples (see "Where `seed` comes from") |
 | `eventId` | uint32 | 0 … 2³²−1 | system 2 `allocEvent` | this item's event ordinal, also the sample `subject` |
 | `lootBand` | int | 0 / 1 / 2 | system 4 | selects weights and base pool |
-| `floorIndex` | int | 1 … 15 | system 4 (**note**: system 4's own `floorIndex` is 0–4 within a band — see AC12/OQ3) | written into `ilvl`; semantics undecided, currently the global floor number |
+| `floor` | int | 1 … 15 | caller (global floor number) | written into `ilvl`; the global floor, **NOT** system 4's band-local `floorIndex` |
 | `basePool` | `baseId[]` | non-empty per band per slot | system 3 | that band/slot's base list |
 | `affixSeed` | uint32 | 0 … 2³²−1 | calculated | the domain system 3 R9 requires |
 | `Item` | — | — | `makeItem` | `{baseId, rarity, ilvl, affixSeed, spec?}` |
 
 **Output Range:** one legal `Item` (no `spec`).
-**Example:** band 0, `floorIndex 3`, `affixSeed = 123456789`, `slot = 'weapon'`, `BASE_TABLE[0].weapon.length = 6` → `baseId = basePool[123456789 mod 6] = basePool[3]`.
+**Example:** band 0, `floor 3`, `affixSeed = 123456789`, `slot = 'weapon'`, `BASE_TABLE[0].weapon.length = 6` → `baseId = basePool[123456789 mod 6] = basePool[3]`.
 
 **Boundaries:**
 
@@ -350,9 +376,11 @@ dropOne(seed, eventId, lootBand, floorIndex) -> Item
 dropOne reads index 0/1/2 only; it never reads index 3
 dropOne advances no cursor (advancement happens only in the caller's allocEvent)
 affixSeed ∈ [0, 2³²−1]
-item.ilvl === floorIndex
-same (seed, eventId, lootBand, floorIndex) → same item, bit for bit
+item.ilvl === floor         # floor is the global floor number 1–15, not system 4's band-local floorIndex
+same (seed, eventId, lootBand, floor) → same item, bit for bit
 ```
+
+> **The parameter is `floor`, not `floorIndex` (N-10).** The rename removes the name collision with system 4's band-local `floorIndex` (0–4 within a band); this system's `floor` is the global floor number 1–15.
 
 > **Where `seed` comes from.** The old `onCombatResult`/`dropOne` had no `seed` parameter and the variable table did not list one — without it the drop cannot be determined and cannot be replayed. `seed` is a **uint32 in the save `meta`** (system 2's seed, persisted by system 1). It must be an explicit parameter, not a module-level global, or this system is not a pure function.
 
@@ -369,7 +397,7 @@ same (seed, eventId, lootBand, floorIndex) → same item, bit for bit
 dropCount(thr: 0..999, mult: {1.0,1.25,1.5}) -> 1 | 2
     return 1 + (thr < (mult − 1.0) × 1000 ? 1 : 0)
 
-onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)
+onCombatResult(seed, outcome, floor, lootBand, cursor, filter)
 
   if outcome ∉ {win, retreat}:  return { drops: [], filteredOut: 0, cursor }
   mult = LOOT_BY_BAND[lootBand].dropMultiplier          # {1.0, 1.25, 1.5}
@@ -381,7 +409,7 @@ onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)
   for i in 0..n−1:
       if i > 0: { eventId: e, nextCursor: c } = allocEvent(c)   # second item allocates again
       else:     e = e0
-      x = dropOne(seed, e, lootBand, floorIndex)
+      x = dropOne(seed, e, lootBand, floor)
       if passesFilter(x, filter): drops.push(x) else filteredOut += 1
 
   return { drops, filteredOut, cursor: c }
@@ -597,7 +625,8 @@ epic+  (187.5 generated → 32.25 pass, all fit (<60), 155.25 filtered)
 |---|---|---|---|
 | **2** counter-rng | **hard** | `allocEvent` (returns `{eventId, nextCursor}`), `nextUint32(ctx)`, `weightedPick(h, w)`; `RNG_DOMAIN.LOOT = 1` | ✅ system 2 lines 101 / 190 / 526 / 546 list this system |
 | **3** item-and-affix-model | **hard** | `makeItem`, `deriveAffixes`, `slot(baseId)`, `RARITY_RANK`, `BASE_TABLE` | ⚠ **partial** — system 3 lists this system, but `BASE_TABLE` and its internal `TABLE` do not exist yet (X11) |
-| **4** floor-and-boss-definitions | **hard** | `lootBand`, `floorIndex`, `FLOOR_COUNT`/`BOSS_FLOORS` | ⚠ **partial** — the Chinese downstream table still says the superseded `lootTable.dropMultiplier`; the English downstream table **has no row for this system** (X9) |
+| **4** floor-and-boss-definitions | **hard** | `lootBand`, `FLOOR_COUNT`/`BOSS_FLOORS` | ⚠ **partial** — the Chinese downstream table still says the superseded `lootTable.dropMultiplier`; the English downstream table **has no row for this system** (X9) |
+| **16** run-progression-stall-and-band-gate | **hard** (added by C-13) | `canWalk(progression)`, a pure predicate | ✅ one-directional read; 16 does not need to know 9 exists |
 | **15** boss-build-check | **soft** | the boss wall's construction (`resolveBoss` thresholds) | ✅ not called directly; the Player Fantasy's "what shape Boss 10 needs" comes from 15/17 |
 | **17** failure-diagnosis | **soft** | presentation of numbers like "net output > 0" (`boss-build-check.md:183`) | ⚠ the Player Fantasy relies on it to present thresholds; v2's dependency list omitted these two rows |
 
@@ -741,7 +770,7 @@ Chosen because:
 | **X7** | `design/registry/entities.yaml` | **six entries are stale**: `RARITY_WEIGHTS` (band0 still 68 legendary, sum 1,000,068), `FILTER_DEFAULT` (still `'rare'` string), `passesFilter` (string/`.attrs`), `onCombatResult` (win-only, no seed/lootBand/cursor), `dropOne` (3 args), `LOOT_BY_BAND` (old 3.0/14-min argument), `LOOT_DAILY_RATE` (2,110 basis) | ❌ **not landed** (v2 listed only LOOT_DAILY_RATE; v3 lists all six) |
 | **X8** | `design/gdd/systems-index.md` | system 9's row to **Needs Revision** (still needs re-review after the rewrite) | ❌ **not landed** |
 | **X9** | `floor-and-boss-definitions.en.md` | downstream table **has no system 9 row**; the Chinese row still says `lootTable.dropMultiplier` | ❌ **not landed** |
-| **X10** | `chest-system.md` R4 / F3 | `dropOne(rngState, lootBand, floor)` → `dropOne(seed, eventId, lootBand, floorIndex)`; **one `allocEvent` per item**; chest output must pass `passesFilter` | ❌ **not landed** |
+| **X10** | `chest-system.md` R4 / F3 | `dropOne(rngState, lootBand, floor)` → `dropOne(seed, eventId, lootBand, floor)`; **one `allocEvent` per item**; chest output must pass `passesFilter` | ❌ **not landed** |
 | **X11** | `item-and-affix-model.md` | add `BASE_TABLE: band × slot → baseId[]` (ids only), and define F4's `TABLE` (currently undefined) | ❌ **not landed** (= D3; v3: `TABLE` itself is also undefined, so the unknown-baseId null path cannot be built) |
 | **X12** | `run-progression-stall-and-band-gate.md` / `offline-simulation` / `game-concept.md` | **No steady state**: `canWalk = floor < FLOOR_COUNT`, `floor` monotone, `cleared` terminal → one traversal of 15 floors ends the path, no re-run. **"N battles/day" is undefined in the MVP.** System 16/18 and the concept must rule on "can cleared floors be re-walked to farm a band"; system 16 also self-contradicts (`canWalk` vs AC3's `{floor 15, cleared false}→true`) | ❌ **not landed** (new, v3's highest priority; every /day figure here depends on it) |
 | **X13** | `bag-cap` (19) / `item-and-affix-model.md` | **Eviction order deletes Boss 5's answer**: `item-and-affix-model.md:497` recommends evicting "lowest rarity → min affixSeed → oldest" when the bag is full. This system's band 0 default (all-pass, keeping commons) fills the bag with exactly those items; if 19 follows that advice, **band 0's k=1 all-HP common is systematically deleted** — the answer to Boss 5's survival wall. System 19 must pick "deepest-first", "partition by band", or another rule that never deletes the band-0 answer; this file only drops, it does not own overflow (44 / 615 / AC33). **Must be resolved when 19's GDD is written** | ❌ **not landed** (new, 2026-12-09, raised by creative-director) |
@@ -841,10 +870,10 @@ Chosen because:
 | **AC9** | `affixSeed = 123456789`, `basePool.length = 6` → `baseId = basePool[3]` | literal |
 | **AC10** | `affixSeed = 0xFFFFFFFF` (=4,294,967,295) legal: len 6 → `mod 6 = 3` → `basePool[3]`; len 8 → `mod 8 = 7` → `basePool[7]` | system 3 R9's domain |
 | **AC11** | `affixSeed = 0` legal, `baseId = basePool[0]` | boundary |
-| **AC12** | **⛔ BLOCKED (OQ3 + system 3 unimplemented)**: `for floor ∈ {1,15}: item.ilvl === floor` is testable; but `makeItem(…, ilvl=0/101)` throwing `RangeError` depends on a system-3 `ilvl` check that **does not exist** (system 3 currently validates only `affixSeed`). And system 4's `floorIndex` is 0–4 within a band, this file's is global 1–15 — same name, different thing (OQ3 open). **First half executable, second half blocked** | partial literal, OQ3 open |
+| **AC12** | `for floor ∈ {1,15}: item.ilvl === floor` (`floor` is the global floor number, renamed by N-10). **Still owed to system 3: an `ilvl ∈ [1,100]` `RangeError` check** (it currently validates only `affixSeed`) — that is system 3's debt, not this system's | literal + cross-system |
 | **AC13** | **⛔ BLOCKED (X11)**: `validateBaseTable()` and error `base-table-empty(band,slot)` **do not exist**, and `BASE_TABLE` is undefined in system 3. When landed: any empty `(band,slot)` → throw that error, all nine pairs tested; every id prefix ∈ `^(weapon\|armor\|charm)\.` (prevents a charm pool mixing in weapon ids) | config check (blocked: X11) |
-| **AC14** | same `(seed, eventId, lootBand, floorIndex)` twice → `toStrictEqual` (with `spec` `undefined`) | purity |
-| **AC15** | fixed `(seed, lootBand, floorIndex)`, generate for `eventId ∈ 0..99`, assert the distinct `affixSeed` count ≥ 90 (**sample size 100 stated**) | statistics (with sample size) |
+| **AC14** | same `(seed, eventId, lootBand, floor)` twice → `toStrictEqual` (with `spec` `undefined`) | purity |
+| **AC15** | fixed `(seed, lootBand, floor)`, generate for `eventId ∈ 0..99`, assert the distinct `affixSeed` count ≥ 90 (**sample size 100 stated**) | statistics (with sample size) |
 | **AC15b** | slot index: `h mod 3` of 0/1/2 → weapon/armor/charm; exact integer counts for `affixSeed mod len`: len 6 → remainders 0–3 occur **715,827,883** times, 4–5 occur **715,827,882**; len 8 → each remainder exactly **536,870,912**; len 1 → 4,294,967,296. **The word "uniform" is removed, replaced by integer counts** | pure arithmetic literal |
 
 ### Group C — Drop count (F3)
@@ -858,7 +887,7 @@ Chosen because:
 | **AC20** | one all-pass traversal: 187.5 items; bag full `60/187.5×600 min = 3.2 h`; never-seen `(187.5−60)/187.5 = 68.0% < 80%`. **This is a design-model assertion, not an implementation assertion**; the implementation-side bound is guaranteed by AC18's exact set | pure integer model (labelled design assertion) |
 | **AC21a** | `outcome='timeout'` → `drops=[]`, `filteredOut=0`, `cursor` unchanged, no throw | literal |
 | **AC21b** | `outcome='permastunned'` → same as 21a (empty result, no throw); system 17 reports the data error | literal |
-| **AC22** | fixed `seed, floorIndex, lootBand, cursor, filter` (**note: `onCombatResult` has no `eventId` parameter**, signature in R1/F3): `onCombatResult(seed, 'win', floorIndex, lootBand, cursor, filter)` and `…'retreat'…` → `drops` and `cursor` **bit-for-bit `toStrictEqual`** (both run the full drop path) | literal (fixed inputs) |
+| **AC22** | fixed `seed, floor, lootBand, cursor, filter` (**note: `onCombatResult` has no `eventId` parameter**, signature in R1/F3): `onCombatResult(seed, 'win', floor, lootBand, cursor, filter)` and `…'retreat'…` → `drops` and `cursor` **bit-for-bit `toStrictEqual`** (both run the full drop path) | literal (fixed inputs) |
 
 ### Group D — Filtering (F4, R5, R6)
 
@@ -949,7 +978,7 @@ Chosen because:
 | # | Question | Blocks | Answerable when |
 |---|---|---|---|
 | **OQ2** | **Who defines `BASE_TABLE`/`TABLE`?** Its content (3 slots × 2–3 bases per band) and lengths must be set by system 3; this system only reads it | F2/F4's implementability = **X11** | system 3 re-review |
-| **OQ3** | **Is writing `floorIndex` into `ilvl` correct?** System 3's `ilvl` domain is 1–100; system 4's `floorIndex` is 0–4 within a band, this file's is 1–15 — same name, different thing, semantics undefined | F2's literal / AC12 | system 3 re-review (= D10) |
+| **OQ3** | ~~Is writing `floorIndex` into `ilvl` correct?~~ **✅ closed 2026-12-25 (N-10): the parameter is renamed `floor` (global floor number 1–15), `item.ilvl = floor`.** It no longer shares a name with system 4's band-local `floorIndex` (0–4); system 3's `ilvl` domain is 1–100, and the MVP uses only 1–15, a subset | F2's literal / AC12 | ✅ closed |
 | **OQ4** | ~~**Can the filter filter by "attribute value ≥ N"?**~~ **RESOLVED (2026-12-09 ruling)**: R5's `FilterPreset` gains `minAttr` (single attribute bit) + `minValue` (threshold); F4 gains a 4th decision branch; AC26b verifies. The user ruled to add the numeric threshold in the MVP — it is the only filter that encodes a **shape hypothesis**, the tool the "my call" fantasy truly needs (system 3 line 68 calls "which rarity is better" arithmetic the anti-fantasy). Cost: one int pair, two extra `bag`-migration fields, one more numeric input in system 25's UI | — | decided |
 | **OQ6** | **Does band 1 emit epic?** System 3's OQ1 recommends band 1 be common/rare only; system 4 line 162 cites it as band 0. This version keeps band 1's 11% epic (PEN gains and loses within band 1), but that is **a choice made on system 3's behalf** and must be confirmed by system 3 | R3's band 1 table | system 3 re-review |
 | **OQ7** | **Does a daily economy exist at all?** "Can cleared floors be re-walked to farm a band" = X12. All numbers are now "per traversal", but if re-runs are ever allowed, /day and essence pricing must be redefined | every /day basis, system 13's pricing | system 16/18 + concept (**highest priority**) |

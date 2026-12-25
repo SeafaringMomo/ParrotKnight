@@ -16,7 +16,7 @@
 2. **读**：启动时 `getItem` → `load`，把 `loaded` / `fresh` / `salvaged` / `ok:false` 四种结果各走一条路。
 3. **答别人的问**：`currentSessionId`（19 等它）、`lastSeenAt` 与缺席秒数（18 等它）、「本次缺席已结算」标记（21 等它）、自动开箱开关（21 读它）。
 4. **兜底**：任何 `ok:false` 或 `salvaged` 都**先给导出，再给提示**——因为 Safari ITP 约 7 天删存储，而导出/导入是概念升进 MVP 的唯一保险。
-5. **钳制**：把缺席秒数钳到 `MAX_ABSENCE_SEC` 再交给 18——18 只声明所需上界，钳制是调用方的责任。
+5. **钳制**：把缺席秒数钳到 `IDLE_GAIN_CAP_SEC`（6 h，D-3）再交给 18——18 只声明所需上界，钳制是调用方的责任。`MAX_ABSENCE_SEC` 另作时钟跳变的健壮性上界，不是收益上界。
 
 **它不拥有信封**（系统 1）、不拥有会话内容的语义（19 的 `provenance`、18 的缺席推算）、不组装启动顺序（那是 `src/main.ts` 的契约）。
 
@@ -36,7 +36,7 @@
 | 消费方 | 它在等 | 本系统怎么给 |
 |---|---|---|
 | **19** bag-cap | `currentSessionId` | `session` 片的第二个字段；由**缺席边界**推进（R4） |
-| **18** offline-simulation | `lastSeenAt`、钳制后的缺席秒数 | `session.lastSeenAt`；`clamp(elapsed, MAX_ABSENCE_SEC)` |
+| **18** offline-simulation | `lastSeenAt`、钳制后的缺席秒数 | `session.lastSeenAt`；`clamp(elapsed, IDLE_GAIN_CAP_SEC)` |
 | **21** return-summary-panel | 「本次缺席已结算」标记 | `session.absenceSettled` |
 | **21** return-summary-panel | 自动开箱开关 | `session.autoOpenChests` |
 
@@ -145,18 +145,34 @@ on boot:
 
 - **`absent` 用 `max(0, …)`**：系统时钟可能回拨（用户改时间、NTP 校正），负的缺席必须钳成 0，不是负的。
 - **`lastSeenAt` 用 `max(旧值, now)`，不是直接赋 `now`**：时钟回拨时直接赋值会把时间戳**往里推**，于是下一次启动算出的缺席更大，且可能被当成一次真实缺席。**`lastSeenAt` 是一个 high-water mark**，不是「最近一次看到的时间」——名字保留了，语义是单调的。
-- **`absent` 在交给 18 前钳到 `MAX_ABSENCE_SEC`**（R5）。
+- **`absent` 在交给 18 前钳到 `IDLE_GAIN_CAP_SEC`**（R5，6 h，D-3）。
 - **`fresh` 时 id = 1**，不是 0——0 保留给「无会话」（19 的 `pickedAt === undefined` 走 `carriedOver`，若 id 也是 0，`undefined == 0` 的近似就会误判，**19 已明确用 `===` 防这一点**；本系统不制造这个陷阱）。
 
 **为什么 id 是 `+1` 而不是时间戳**：时间戳会随系统时钟跳变（用户改时间 → id 倒退 → 已经「本会话」的物品变成「跨会话」，或反过来）。**单调整数不依赖时钟。**
 
-**R5 — 缺席秒数在交给 18 前钳制。**
+**R5 — 缺席秒数在交给 18 前钳制到 `IDLE_GAIN_CAP_SEC`（D-3，2026-12-25）。**
 
 ```
-elapsedFor18 = min(absent, MAX_ABSENCE_SEC)      # MAX_ABSENCE_SEC = 604800 (168 h)
+elapsedFor18 = min(absent, IDLE_GAIN_CAP_SEC)    # IDLE_GAIN_CAP_SEC = 21600 (6 h)
 ```
 
-18 的 F1 与 E13 明写：「钳制是 20 的责任，本系统只声明所需上界」。**`MIN` 而不是报错**——一次异常的时钟跳变不该让游戏拒绝启动。
+**这是 Pillar 6「练不到答案」在「时间」这一维上的落点。** 一次缺席无论多长，最多推进 **6 小时**的离线收益。更长的缺席**不产生任何额外的东西**——不再有层、不再有 XP、不再有掉落、不再有宝箱。
+
+| 缺席 | 实际模拟 | 归还给玩家的 |
+|---|---|---|
+| 1 h | 1 h | 1 h 的进度 |
+| 6 h | 6 h | 6 h 的进度 |
+| 8 h（典型） | 6 h | **6 h** —— 后 2 h 是死的 |
+| 24 h | 6 h | **6 h** |
+| 7 d（Safari ITP 边界） | 6 h | **6 h** |
+
+> **为什么是 6 小时，不是「不封顶」。** 旧上界是 `MAX_ABSENCE_SEC = 604800`（168 h），等价于**不封顶**——而那次缺席在 11.67 h 后就停在 `floor-cap`，剩下的 156 小时不产生任何 tick。**所以旧的「上界」只是防止整数溢出，不是一条经济规则。** 6 h 才是：它让「多挂两小时」与「少挂两小时」产出相同，于是**回归频率不再是强度的函数**。
+>
+> **6 h 是从现有锚点**反推**的，不是随手取的。** 系统 10 的锚点是 **40 min/层**（2,400 s），6 h = 21600 s ≈ **9 层**。一次 6 h 缺席能把队伍从层 1 推到约层 10（含 Boss 10 的检验），**但不含 Boss 15**——玩家必须在**第二次缺席**才能摸到最后一关。这是 D-3 要的「样本量 ≥ 2 次回归」：一次回归走不完全部内容，所以「第一次回来就走完、此后再无选择」的局面消失。
+>
+> **代价：`MAX_ABSENCE_SEC` 仍是 604800，但只用于「钳制异常时钟跳变」，不再定义收益。** 两个数分工：`MAX_ABSENCE_SEC` 防 `Date.now()` 跳变到十年后；`IDLE_GAIN_CAP_SEC = 21600` 定收益上限。**不要合并它们**——一个是健壮性，一个是设计。
+
+> **这改变了 `AbsenceOutcome` 的含义，没改形状。** `elapsedUsed` 现在通常等于 `21600` 而不是 `absent`；`time-expired` 停法现在几乎总在 6 h 触发（除层数先到 `floor-cap`）。18 的 F3 优先级不变，因为 `time-expired` 本来就是最低优先级。**21 的「缺席时长」那一行应显示「你离开了 10 小时，其中 6 小时计入进度」，而不是「10 小时」**——否则玩家会以为后 4 小时算了却没给东西。
 
 **R6 — `setItem` 抛异常必须被 catch，且是一条独立的失败路径。**
 
@@ -233,6 +249,24 @@ boot: if not session.absenceSettled: → 21 显示面板
 21 的 E9 与 R11 明写：中途关闭会丢箱，所以**标记必须在屏 2 完成后置位**。
 
 > **这会造成一个可接受的状态**：若玩家在屏 2 中途关闭，下次启动会**再次显示同一个面板**（同一份 `AbsenceOutcome` 已经没了，但 `chests.queue` 里剩下的箱还在）。21 的 E9 已定义这个行为：屏 1 重新显示、屏 2 从剩余箱继续。**这是有意的**——「重复看到面板」比「丢掉没开的箱」好。
+
+**R11b — 三个 `session` 写者函数，让「唯一写者」是一条可执行的规则（C-10 / W-6）。**
+
+R10 说本系统是 `session` 片的唯一写者，但旧稿**没有任何写者函数**——21 直接置 `absenceSettled`、22 直接改 `lastSeenAt`/`currentSessionId`、25 需要写 `autoOpenChests`，三个调用方都在自己赋值。那让 R10 变成一句无人履行的声明。
+
+三条具名写者，全部是纯函数，返回新片：
+
+```ts
+settleAbsence(session)              -> SessionSlice   // absenceSettled = true（21 屏 2 结束后调）
+setAutoOpenChests(session, on)      -> SessionSlice   // 25 的 settings 面板调（C-10）
+advanceSession(session, now)        -> SessionSlice   // lastSeenAt 高水位 + 缺席判定，R4 的语义（22 与启动路径调）
+```
+
+- **21、22、25 都只调这三条，不直接赋值。** 21 的 R11 写「置位」的地方改为调 `settleAbsence`；22 的 R4 改为调 `advanceSession`；25 的 settings 改为调 `setAutoOpenChests`。
+- 三条都不触 `localStorage`；落盘仍是调用方的 `save(...)`。
+- `advanceSession` 的 `now` 是 Unix 秒，由调用方给（20 的启动路径用 `Date.now()`，22 用 `lastSeenAt + elapsedSeconds`）。
+
+> **C-10：自动开箱开关的完整链路现在闭合。** `session.autoOpenChests`（默认 true）→ 25 的 settings 面板显示并写 → `setAutoOpenChests` → 11 读它决定「累积时即开 vs 入队」。此前这条链在「谁写」处断掉，而默认 `true` 让 11 一直自动开箱，21 的屏 2（art bible §2.3 状态 5 的唯一承载）**对每个玩家都不可达**。
 
 **R12 — 本系统不拥有导出的 UI，只拥有导出所需的字节。**
 

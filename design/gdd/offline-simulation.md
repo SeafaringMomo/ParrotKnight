@@ -128,7 +128,7 @@ simulate(state: GameState, elapsedSeconds: int, tuning: SimTuning)
 
    **尾巴无条件执行**（2026-12-12 修正，E17）：「因 `canWalk` 假而终止」只是 R2 的**一句**原因；`floor-cap`、`no-submitted-build`、`time-expired` 都会落入第 8 步。**只要 `elapsedSeconds > 0`，尾巴就跑**，与停因无关——否则一个已通关的 168 h 缺席会既不走路也不攒箱，违反 11 的「不丢不扣」。
 
-**这样 F4 仍成立**：走着的段 ≤ 42,000 模拟秒（推进原语至多 450 次调用）；尾巴段最多补排 30 个箱（`CHEST_CAP`），不需要逐秒空转。**宝箱总量只受 `MAX_ABSENCE_SEC` 与 `CHEST_CAP = 30` 约束，与 `floor` 无关。**
+**这样 F4 仍成立**：走着的段 ≤ 42,000 模拟秒（推进原语至多 450 次调用）；尾巴段最多补排 30 个箱（`CHEST_CAP`），不需要逐秒空转。**宝箱总量只受 `IDLE_GAIN_CAP_SEC`（6 h，D-3）与 `CHEST_CAP = 30` 约束，与 `floor` 无关。** 6 h ÷ 2160 s = **10 箱**，所以 D-3 之后宝箱永远碰不到 30 的上限（30 需要 18 h）。
 
 **为什么顺序必须写死**：因为 `allocEvent` 按**调用序**推进 `cursor`，而 `cursor` 是存档字段。**两个顺序 = 两条随机流 = 两份存档。** 索引 C-3 的**字面**链是 `6 → 8 → 10 → 11 → 15 → 16 → 9 → 19`（跨系统、按「一层」的粒度）。本 GDD 在它之上补 **17**（15 判败后，进 16 的记账前）与 **7**（每场遭遇后）；11 保持在链上的第 4 位（按时间序与战斗交错），只是撞墙后多了一段「尾巴」（R2a）。**17 与 7 的位置由本系统补写**（见 X1），索引里没有。
 
@@ -216,7 +216,7 @@ interface AbsenceOutcome {
   essenceGained: int;           # 13 的累计产出
   bagDelta: int;                # 19 的 admitted 累计（仅战斗掉落，不含宝箱）
   overflowCount: int;           # 19 的 overflowed 累计（仅战斗掉落）
-  elapsedUsed: int;             # 实际消耗的模拟秒（≤ 输入；与 F3/F5 命名统一）
+  elapsedUsed: int;             # 实际消耗的模拟秒（≤ 输入；输入已被 20 的 IDLE_GAIN_CAP_SEC 钳到 ≤ 21600）
 }
 ```
 
@@ -246,7 +246,7 @@ else:                   failedAxes = null
 
 **R9 — 缺席期间只累积宝箱，按时间序排定，撞墙后补排尾巴，开箱交给 21。**
 
-缺席期间**只累积** `chests.queue`。累积**按整数秒边界、以时间序**与战斗交错（11 R8：每箱出生时一次 `allocEvent`，从同一条 `cursor` 分配），所以宝箱不能脱离循环一次性结算（那会改变 cursor 序、破坏 parity，见 R2a）。撞墙停住后，剩余排定在**尾巴**里批量补（此时无战斗插入 cursor 序，批量与逐秒等价）。**宝箱总量只受 `MAX_ABSENCE_SEC` 与 `CHEST_CAP = 30` 约束，与 `floor` 无关。本系统不开箱**（用户裁定 2026-12-10，改自「结束时自动开」）。
+缺席期间**只累积** `chests.queue`。累积**按整数秒边界、以时间序**与战斗交错（11 R8：每箱出生时一次 `allocEvent`，从同一条 `cursor` 分配），所以宝箱不能脱离循环一次性结算（那会改变 cursor 序、破坏 parity，见 R2a）。撞墙停住后，剩余排定在**尾巴**里批量补（此时无战斗插入 cursor 序，批量与逐秒等价）。**宝箱总量只受 `IDLE_GAIN_CAP_SEC`（6 h，D-3）与 `CHEST_CAP = 30` 约束，与 `floor` 无关。6 h ÷ 2160 s = 10 箱，所以 D-3 之后 30 的上限永远碰不到。本系统不开箱**（用户裁定 2026-12-10，改自「结束时自动开」）。
 
 **为什么改**：art bible §2.3 状态 5（回归/开箱结算）的承载元素是**逐箱点亮顺序**——「队列从左到右逐池点亮，最稀有的最后」。若本系统在缺席结束时就把箱全开了，那个序列在面板出现前就已经消失，`AbsenceOutcome` 只剩 `bagDelta` / `overflowCount` 两个聚合数，**玩家永远看不到它**。而概念第 69 行预设开箱是一个**可见的序列**（「以换取回来时更长的开箱序列」）。
 
@@ -267,6 +267,23 @@ else:                   failedAxes = null
 **R12 — 本系统不推进「在线」路径做的事。**
 
 玩家在线看着队伍走时，本系统**不被调用**——在线循环自己调同一批函数。本系统只负责**缺席**。这条决定了它的测试形状：它必须在**没有 DOM、没有 tick 率**的环境里跑完一次完整缺席。
+
+**R13 — `BuildError` 在缺席循环之前抛出，由启动路径捕获（C-9）。**
+
+`resolveBoss` 在系统 10 的 `advanceOneSecond` 内被调用；一份自相矛盾的配装（`block.flat` 缺字段或越界）会让它抛 `BuildError`。**本系统在进入缺席循环之前先校验配装，不合法就立即抛 `BuildError`，不让它落进循环里。** 这与本系统对「损坏存档」的处理同类（见 E 系列：入参不合法，不是一次缺席的结局），因此**不引入第七个 `stopReason`**，21 的六值闭合集不变。
+
+```
+simulate(state, elapsedSeconds, tuning):
+    validate submittedBuild.block       # C-9: 不合法则 throw BuildError（循环之前）
+    ... 缺席循环 ...
+```
+
+- 捕获方是 **`src/main.ts` 的启动路径**（20 的 R13 第 3 步的调用者），它接住 `BuildError`、不跑离线、把消息交给 25 显示「存档里的配装自相矛盾，请重新提交」。在线提交路径由同一个 `main.ts` 的提交处理接住。
+- 16 与 21 **都不捕获**——它们看到的永远是 15 已判定或已具名化的结果。
+- 22 的 `skipAbsence` 调 `simulate`，因此也会抛；它已有的 `refused` 机制**不覆盖**这一条（`refused` 是自检与存档失败），所以 22 的调用方同样在 `main.ts`。
+
+> **C-9：此前这个异常没有任何捕获方。** 15 抛 `BuildError`，18 的签名 `{state', outcome, diagnoses}` 没有错误分支，20 的启动契约没有错误处理，22 的 `SkipResult` 没有错误字段。**一份 `block.flat` 越界的存档会从整个离线路径逃逸且没有 `AbsenceOutcome`** —— E7 的「错误不是失败」在离线侧完全没人履行。现在捕获方是启动路径，显示方是 25，二者都具名。
+
 
 ### States and Transitions
 
@@ -313,7 +330,7 @@ else:                   failedAxes = null
 | **22** debug-time-skip | `simulate()` 的 `diagnoses[]`（0–1 条完整 `Diagnosis`） |
 | **32** fastify-backend | 在服务端重算缺席（概念 393：跨设备只有服务端重算才正确） |
 
-**调用方（不是依赖，但 18 的入参由它决定）**：**20** save-persistence —— 它钳制 `elapsedFor18 = min(absent, MAX_ABSENCE_SEC)`、在 `absent > ABSENCE_THRESHOLD_SEC` 时才调 `simulate`、并提供 `session` 累计缺席秒作为 R2a 的 `elapsedSec` 起点（X18）。18 **不依赖** 20（索引禁止 20 ← 18），只声明这三项入参契约。
+**调用方（不是依赖，但 18 的入参由它决定）**：**20** save-persistence —— 它钳制 `elapsedFor18 = min(absent, IDLE_GAIN_CAP_SEC)`、在 `absent > ABSENCE_THRESHOLD_SEC` 时才调 `simulate`、并提供 `session` 累计缺席秒作为 R2a 的 `elapsedSec` 起点（X18）。18 **不依赖** 20（索引禁止 20 ← 18），只声明这三项入参契约。
 
 **本系统要求上游做的**：
 
@@ -618,7 +635,7 @@ elapsedUsed    = 实际消耗的模拟秒（≤ elapsedSeconds）
 
 **E13 — 缺席时长超过一周。**
 
-`elapsedSeconds` 若来自 `Date.now()` 差值，可能大得离谱（系统时钟跳变、离线数年）。**处置**：调用方（20）钳制到 `MAX_ABSENCE_SEC = 604800`（168 h，一周），本系统按钳制后的值跑。
+`elapsedSeconds` 若来自 `Date.now()` 差值，可能大得离谱（系统时钟跳变、离线数年）。**处置**：调用方（20）先钳到 `IDLE_GAIN_CAP_SEC = 21600`（6 h，D-3 的收益上界）；`MAX_ABSENCE_SEC = 604800` 只用于挡异常的时钟跳变。本系统按钳制后的值跑。
 
 **为什么一周**：更长没有机制意义（F4 证明 11.67 h 后就是死时间），且能防「系统时钟跳到 2100 年」。**钳制是 20 的责任，本系统只声明所需上界。**
 
@@ -715,9 +732,9 @@ elapsedUsed    = 实际消耗的模拟秒（≤ elapsedSeconds）
 
 | 旋钮 | 值 | 归属 | 安全范围 | 调大 | 调小 |
 |---|---|---|---|---|---|
-| `MAX_ABSENCE_SEC` | **604800**（168 h） | **本系统声明上界 / 20 执行钳制** | 86400 – 604800 | 超过一周无机制意义；防时钟跳变的作用减弱 | 短于 14.17 h 会截断合法的全通关缺席（`TIMEOUT_SEC = 120` 时的 51,000 s） |
+| `IDLE_GAIN_CAP_SEC` | **21600**（6 h） | **系统 20**（D-3，2026-12-25） | 21600 固定到 Stage A 校准 | 等待开始买到强度，Pillar 6 失效 | 一次回归走不到 Boss 10，样本量掉回 1 |
 | `TICK_GRANULARITY_SEC` | **1** | **本系统** | 固定 1，**不可调** | 宝箱边界漏计（R3） | 无 |
-| `SimTuning.TIMEOUT_SEC` | **60**（README：安全范围 20–120） | **系统 6 拥有；18 注入** | 20 – 120 | 单层与整局上界抬高：F4 的 `maxSimSec` 由 42,000 升到 **51,000**（14.17 h）；超过 120 时 `MAX_ABSENCE_SEC` 会截断一次合法全通关 | 战斗过快，Boss 构筑检验失去区分度（6 的设计面） |
+| `SimTuning.TIMEOUT_SEC` | **60**（README：安全范围 20–120） | **系统 6 拥有；18 注入** | 20 – 120 | 单层与整局上界抬高：F4 的 `maxSimSec` 由 42,000 升到 **51,000**（14.17 h）；**6 h 的 `IDLE_GAIN_CAP_SEC` 远小于两者，所以 D-3 之后 `time-expired` 几乎总在 6 h 触发** | 战斗过快，Boss 构筑检验失去区分度（6 的设计面） |
 
 **为什么只有两个真旋钮**：缺席的「形状」全部由上游的常数决定——层耗时（10 的 `ROOM_COUNT`/`ROOM_S`）、Boss 次数（16 的 `MAX_BOSS_CHECKS_PER_ABSENCE`）、宝箱节奏（11 的 `CHEST_INTERVAL_S`）、掉落（9 的 `lootBand`）、XP（4 的 `levelCap`）。**本系统若自己带一个「缺席倍率」旋钮，它就成了第二个真相来源**，而 C-3 要的正是单一来源。
 
