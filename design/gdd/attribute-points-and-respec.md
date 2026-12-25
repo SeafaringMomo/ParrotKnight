@@ -4,7 +4,7 @@
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-04
 > **Last Verified**: 2026-12-04
-> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-04** — Phase 5 run in-session. Pillar 4 is served by R4 (free, unlimited, total respec removes the irreversible-bet failure mode that concept line 182 names), Pillar 3 by R6 (allocation lands in `submittedBuild`, so it changes the next boss check), Pillar 6 by E5 (at `level_cap`, XP stops but judgement does not — respec still works). Anti-pillars hold: no auto-allocation, and no respec confirmation dialog, which would imply a cost that does not exist. **One concern, recorded as OQ1/X4**: `POINT_VALUE = 2` (user decision) drives band 2 to **172** total attribute points, past system 4's verified 141/151/161, and makes level a **45%** strength share against gear's **31%** — the axis inverts against Pillar 4. Implemented as decided; flagged for Stage A rather than silently softened.
+> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-04** — Phase 5 run in-session. Pillar 4 is served by R4 (free, unlimited, total respec removes the irreversible-bet failure mode that concept line 182 names), Pillar 3 by R6 (allocation lands in `submittedBuild`, so it changes the next boss check), Pillar 6 by E5 (at `level_cap`, XP stops but judgement does not — respec still works). Anti-pillars hold: no auto-allocation, and no respec confirmation dialog, which would imply a cost that does not exist. **One concern, recorded as OQ1/X4**: `POINT_VALUE = 2` (the user decision at the time) would have driven band 2 to **200** total attribute points, past system 4's verified 141/151/161, and made level a **39%** strength share against gear's **36%** — the axis inverts against Pillar 4. **Resolved 2026-12-25 by C-1: `POINT_VALUE = 1`, giving 141/151/161 exactly (50 base + 19/29/39 points + 72 gear), so the wall sweep needs no re-run and gear holds 51%/48%/45%.**
 > **Implements Pillar**: Pillar 4「你的配装是答案」——加点是一个可撤销的选择，不是一次性押注；Pillar 3「变强要改变结果」——每一点都必须落到一个会改变结局的属性上
 
 ## Summary
@@ -19,7 +19,7 @@
 
 它有三个职责，每一个都对应别人的一个空洞：
 
-1. **花点。** 每点给对应属性 **+2**（用户裁定 2026-12-04）。分配结果存在 `equip` 片内 —— 但那片归系统 8，所以本系统**通过 `spendPoint` / `respec` 接口写入，不直接写片**（同系统 7 的 `spendPoint` 模式）。
+1. **花点。** 每点给对应属性 **+1**（C-1 裁定 2026-12-25）。分配结果存在 `equip` 片内 —— 但那片归系统 8，所以本系统**通过 `spendPoint` / `respec` 接口写入，不直接写片**（同系统 7 的 `spendPoint` 模式）。
 2. **退回。** respec 把**全部**已花点数退回 `unspentPoints`，一次重分。**不降等级、不收费、不限次数**（概念第 182 行：单机、无货币、无死亡，永久软锁没有出口就是软锁）。
 3. **交出形状。** 系统 8 的 OQ1 明确写着「系统 12 的加点如何进入 Boss 检验？那个形状现在没人定义」。本系统就是那个定义：`submittedBuild.points = {POW, SPD, RES, VIT}`，每项是该属性**从加点得到的点数**（不是最终值）。
 
@@ -27,7 +27,7 @@
 
 **三条要记住的边界。**
 
-- **每点 +2 的代价必须记下。** 它让 band 2 的 39 点等于 **78 点属性**，加上基值 40 与装备 54 共 **172**——**超过系统 4 验证过的墙基线（141/151/161）**，且让等级占强度的 45%、装备只占 31%。这不是错误，是一个**已记录的风险**（OQ2）：它意味着后期等级压过配装，与 Pillar 4 的取向相反。若 Stage A 实测发现「堆一个属性」能过墙，第一个要调的就是这个 2。
+- **每点 +1，且这不是随手取的数。** 它让 band 0/1/2 的总属性点恰为 **141/151/161**（基值 50 + 加 19/29/39 + 装备 72）—— **正是系统 4 验证过三墙互逆的那三个采样点**，所以三墙互斥无需重跑。等级占比 13%→24%，装备始终 45%+，与 Pillar 4「配装是答案」一致。旧值 2 会让 band 0 达 160，越过验证过的 band-2 上限 161，三级阶梯塌掉（C-1，2026-12-25 裁定）。
 - **不设单属性上限。** 用户裁定 2026-12-04。代价是 19 点全投 POW 会让伤害相对基值涨 **5–10 倍**（视敌人护甲而定），而其余三属性形同虚设——这与系统 5 F6 的「五个可辨选择轴」直接冲突。同样是**已记录的风险**（OQ3），不是被忽略的细节。
 - **respec 免费且无次数限制**，所以「选错了」不存在。这是 Pillar 4 的机制，不是便利功能。
 
@@ -60,21 +60,21 @@
 
 **这个幻想不承诺什么**：它**不**承诺「点多就一定过关」。等级给的是属性，属性的效果由系统 5 决定，能不能过关由系统 6/15 决定（系统 7 第 81 行已作同样声明）。系统 6 的 E1 已证明：输出不足时防御属性救不了你。
 
-**镜头备注（game-designer / systems-designer）**：game-designer 指出，若 respec 有一小时冷却或一次费用，玩家会在「先查攻略」与「先试试」之间选前者，而整个 Pillar 4 要测的正是后者。systems-designer 指出，**每点 +2 会让 band 2 的总属性点超出系统 4 的验证范围**，所以这个数必须在 Stage A 重新过一遍墙的穷举，不能按「感觉合适」定下来。
+**镜头备注（game-designer / systems-designer）**：game-designer 指出，若 respec 有一小时冷却或一次费用，玩家会在「先查攻略」与「先试试」之间选前者，而整个 Pillar 4 要测的正是后者。systems-designer 指出，**加点每点的价值会把总属性点推出系统 4 的验证范围**，所以这个数不能按「感觉合适」定。**C-1 已裁定为 1，三个 band 落在 141/151/161，在验证范围内。**
 
 ## Detailed Design
 
 ### Core Rules
 
-**R1 — 每点给对应属性 +2。**
+**R1 — 每点给对应属性 +1。**
 
 ```
-POINT_VALUE = 2
+POINT_VALUE = 1
 ```
 
-一点 `unspentPoints` 投入某属性，该属性从加点获得的加值为 `2`。四属性 `POW / SPD / RES / VIT`（系统 5 的四个）。
+一点 `unspentPoints` 投入某属性，该属性从加点获得的加值为 `1`。四属性 `POW / SPD / RES / VIT`（系统 5 的四个）。
 
-> **这个 2 是已记录的风险，不是已证明的值。** 见 Overview 与 OQ2：它让 band 2 的总属性点达到 172，超过系统 4 验证过的 141/151/161。
+> **这个 1 是 C-1 的裁定结果（2026-12-25），不是默认值。** 它让 band 0/1/2 的总属性点恰为 **141/151/161** —— 系统 4 验证过三墙互逆的那三个采样点。旧值 2 让 band 2 达 200、band 0 达 160（越过验证过的 band-2 上限 161），三 band 阶梯塌掉。
 
 **R2 — 分配结果是一个四元组，存「从加点得到的点数」，不是最终值。**
 
@@ -192,7 +192,7 @@ unspentPoints + Σ points[X] = level − 1
 |---|---|
 | 系统 7 的 `spendPoint` 必须拒绝 `unspentPoints = 0` 的调用 | 点数可被刷成负数 |
 | 系统 5 必须接受 `points × POINT_VALUE` 作为 `attr` 合成的一项 | 加点无处生效 |
-| 系统 8 必须把 `points` 原样并入 `submittedBuild`，不再缩放 | 两处乘算同一个 2 |
+| 系统 8 的 `compose` 是**唯一**折入 `points × POINT_VALUE` 的地方（C-2），系统 5 不再加 | 加点被加两次（`POINT_VALUE` 实际变成平方） |
 
 **本系统要求下游做的**：
 
@@ -218,17 +218,17 @@ pointBonus(points, attr) = points[attr] × POINT_VALUE
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
 | `points[attr]` | int | 0 … `level − 1` | `equip` 片（系统 8） | 该属性上的已花点数 |
-| `POINT_VALUE` | int | 2 | constant（本系统） | 每点加值 |
+| `POINT_VALUE` | int | 1 | constant（本系统） | 每点加值 |
 
-**Output Range:** 0 … `(level − 1) × 2`（band 2 上限 78）。
-**Example:** band 1，`points.POW = 29` → `29 × 2 = 58` 点 POW。
+**Output Range:** 0 … `(level − 1)`（band 2 上限 39）。
+**Example:** band 1，`points.POW = 29` → `29 × 1 = 29` 点 POW。
 
 **边界:**
 
 | 输入 | 结果 |
 |---|---|
 | `points[attr] = 0` | 0（该属性只有基值与装备） |
-| 全部 39 点投 POW（band 2） | 78 → 总 POW `12 + 78 + gear`，见 OQ3 |
+| 全部 39 点投 POW（band 2） | 39 → 总 POW `12 + 39 + gear`（`POINT_VALUE = 1`），见 OQ3 |
 | 属性名非法 | 拒绝（`unknown-attribute`） |
 
 ### F2 — 已花点数与退回
@@ -282,22 +282,24 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
 | `POINT_TOTAL[band]` | int | 19 / 29 / 39 | 概念第 555 行 | 该 band 可花点数 |
-| `BASE_SUM` | int | 40 | 系统 5（12+10+8+10） | 基值总和 |
-| `GEAR_TOTAL` | int | 54 | 系统 3（18 × 3 部位） | 装备总预算 |
+| `BASE_SUM` | int | **50** | 系统 5（12+10+8+10+**10**） | 基值总和（含 `BASE_HP`，见 C-1） |
+| `GEAR_TOTAL` | int | **72** | 系统 3（**24** × 3 部位） | 装备总预算（24/部位，2026-11-27 修订） |
 
-**Output Range:** 17% … 29%（若 `POINT_VALUE = 1`）；**29% … 45%（当前 `POINT_VALUE = 2`）**。
-**Example:** band 2、`POINT_VALUE = 2` → `78 / 172 = 45%`。
+**Output Range:** 13% … 24%（`POINT_VALUE = 1`）。
+**Example:** band 2、`POINT_VALUE = 1` → `39 / 161 = 24%`。
 
 **边界:**
 
-| 输入 | 结果 |
-|---|---|
-| band 0、`POINT_VALUE = 1` | 19 / 113 = **17%** |
-| band 0、`POINT_VALUE = 2` | 38 / 132 = **29%** |
-| band 2、`POINT_VALUE = 2` | 78 / 172 = **45%** |
-| band 2、`POINT_VALUE = 1` | 39 / 133 = **29%** |
+| 输入 | 结果 | 总属性点 |
+|---|---|---|
+| band 0 | 19 / 141 = **13%** | 141 |
+| band 1 | 29 / 151 = **19%** | 151 |
+| band 2 | 39 / 161 = **24%** | 161 |
 
-> **这条公式不是游戏规则，是诊断。** 它存在的唯一目的是让 OQ2 可被看见：在 `POINT_VALUE = 2` 下，band 2 的等级贡献 45%、装备只贡献 31%（`54/172`）——**后期等级压过配装**，与 Pillar 4「你的配装是答案」相反。这个数应该出现在 Stage A 的校准表里，而不是等玩家发现「我不用管装备，堆属性就行」。
+> **三行的总数 141 / 151 / 161 恰好等于系统 4 验证过三墙互逆的那三个采样点。** 这不是巧合，是 `POINT_VALUE = 1` + 正确的基值/装备预算带来的结果 —— 也是 C-1 裁定改回 1 的直接理由。旧稿的 113/133 是拿过期的 `BASE_SUM 40` 与 `GEAR_TOTAL 54` 算的。
+
+> **这条公式不是游戏规则，是诊断。** 它存在的唯一目的是让选值可被看见。旧稿在 `POINT_VALUE = 2` 下算出 band 2 等级占 45%、装备只占 31%，**后期等级压过配装**，与 Pillar 4「你的配装是答案」相反 —— 这个反对意见就是 C-1 裁定改回 1 的依据。**改回 1 后 band 2 为 24% 等级 / 45% 装备**，取向与 Pillar 4 一致。这个数应该出现在 Stage A 的校准表里，而不是等玩家发现「我不用管装备，堆属性就行」。
+
 
 ## Edge Cases
 
@@ -380,7 +382,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 |---|---|
 | 系统 7 的 `spendPoint` 必须拒绝 `unspentPoints = 0` | 点数可为负，守恒式失效 |
 | 系统 5 必须接受 `points × POINT_VALUE` 作为 `attr` 的一项 | 加点无处生效 |
-| 系统 8 必须原样并入 `points`，不再缩放 | 同一个 2 被乘两次 |
+| 系统 8 的 `compose` 是**唯一**折入 `points × POINT_VALUE` 的地方（C-2），系统 5 不再加 | 加点被加两次（`POINT_VALUE` 实际变成平方） |
 
 **本系统要求下游做的**：
 
@@ -397,7 +399,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 | 旋钮 | 当前值 | 来源 | 安全范围 | 调高的后果 | 调低的后果 |
 |---|---|---|---|---|---|
-| `POINT_VALUE` | **2** | 本系统（用户裁定 2026-12-04） | **1 … 2** | 更高会让 band 2 的总属性点远超 172，等级完全压过配装 | 1 让 band 2 为 133 点，落在系统 4 验证过的 141 附近 |
+| `POINT_VALUE` | **1** | 本系统（用户裁定 2026-12-25，C-1） | **1 … 2** | 2 让 band 2 达 200、band 0 达 160 —— band 0 越过验证过的 band-2 上限 161，三级阶梯塌掉，且必须重跑墙穷举 | 不能低于 1：加点将毫无效果，Pillar 3「变强要改变结果」不成立 |
 
 **不是旋钮的值**：
 
@@ -412,19 +414,20 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 | 配对 | 交互 |
 |---|---|
-| **`POINT_VALUE` ↔ 系统 4 的墙穷举** | 系统 4 用 141/151/161 总属性点验证过三面墙互逆。`POINT_VALUE = 2` 让 band 2 达到 **172**，**超出验证范围**。改这个值必须重跑穷举。 |
-| **`POINT_VALUE` ↔ 系统 3 的装备预算** | 装备总预算 54 是固定的。`POINT_VALUE = 2` 让等级贡献（78）超过装备（54），与 Pillar 4 相反。 |
+| **`POINT_VALUE` ↔ 系统 4 的墙穷举** | 系统 4 用 141/151/161 总属性点验证过三面墙互逆。`POINT_VALUE = 1`（配合 `BASE_SUM 50` + `GEAR_TOTAL 72`）让三个 band 恰好落在 **141/151/161**，**在验证范围内，无需重跑**。改这个值必须重跑穷举。 |
+| **`POINT_VALUE` ↔ 系统 3 的装备预算** | 装备总预算 **72**（24 × 3 部位）是固定的。`POINT_VALUE = 1` 让等级贡献（39）远低于装备（72），与 Pillar 4「配装是答案」一致。 |
 | **`POINT_VALUE` ↔ 系统 7 的 `XP_BASE`** | 若 `POINT_VALUE` 调低，等级带来的强度下降，玩家会更依赖「再挂一天」攒等级——但那撞 `level_cap`，所以实际效果是更依赖装备与 essence。 |
 
 **校准表**（改 `POINT_VALUE` 必须复核）：
 
-| band | 点数 | +1 时属性点 | +2 时属性点 | +2 时总属性点 | +2 时等级占比 |
-|---|---|---|---|---|---|
-| 0 | 19 | 19 | 38 | 132 | 29% |
-| 1 | 29 | 29 | 58 | 152 | 38% |
-| 2 | 39 | 39 | 78 | **172** | **45%** |
+| band | 点数 | 加点贡献 | 基值 | 装备 | 总属性点 | 等级占比 | 装备占比 |
+|---|---|---|---|---|---|---|---|
+| 0 | 19 | 19 | 50 | 72 | **141** | 13% | 51% |
+| 1 | 29 | 29 | 50 | 72 | **151** | 19% | 48% |
+| 2 | 39 | 39 | 50 | 72 | **161** | 24% | 45% |
 
-> **`+2` 时 band 2 的 172 超过系统 4 验证过的 161，这是本系统最重要的一个未解决风险（OQ2）。** 它不影响本系统自身的正确性，但影响「三面墙是否仍然互逆」——那是系统 4 的核心结论。
+> **`POINT_VALUE = 1` 时三个 band 的总数 141 / 151 / 161 与系统 4 验证过的墙采样点逐字相同**，所以三墙互斥无需重跑。**改这个值就必须重跑系统 4 的穷举** —— 这是 C-1 的结论，已取代旧稿「+2 时 172 超出验证范围」那条风险。装备占比 51%→45% 仍高于等级，与 Pillar 4「配装是答案」一致。
+
 
 ## Visual/Audio Requirements
 
@@ -456,7 +459,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 1. **一个「重置」按钮**，一键全部退回——不是逐点撤销
 2. **`unspentPoints` 始终可见**——玩家要知道还剩几点
-3. **`POINT_VALUE` 可见**——「每点 +2」要写在界面上，否则玩家无法估算分配效果
+3. **`POINT_VALUE` 可见**——「每点 +1」要写在界面上，否则玩家无法估算分配效果
 4. **未提交状态必须显眼**——改了不提交等于没改（E7）
 
 **禁止的界面行为**：
@@ -474,7 +477,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 | **X1** | `equipment-and-statblock.md` 第 651 行（OQ1） | **已回答**：`submittedBuild.points = {POW, SPD, RES, VIT}`，每项为从加点得到的点数（R2/R5） | ✅ 本文件即答案；OQ1 可关闭 |
 | **X2** | `equipment-and-statblock.md` | `equip` 片的组装校验必须包含**守恒式等号**：`unspentPoints + Σpoints = level − 1`。系统 8 目前的 `submittedBuild` 定义没有这条 | ❌ **未落地** |
 | **X3** | `attributes-and-derived-stats.md` F5（第 282 行） | **无需改动——已核实。** 系统 5 的 `attr = max(1, floor((base + Σflat) × (1 + Σpct)))`，其 `Σflat` 的变量表已写明「**升级点** + 装备平加词条」（第 289 行）。所以加点通过 `Σflat` 进入，系统 5 不需要新增项。**真正需要确认的是谁算 `Σflat`**：系统 8 的 X1 已定由 8 输出 `Σflat`，那么 `points × POINT_VALUE` 必须在**那一次**加进去，且只加一次。 | ✅ 已核实；⚠ 双乘风险在系统 8 |
-| **X4** | `floor-and-boss-definitions.md` | 若 `POINT_VALUE = 2` 保留，墙的穷举必须扩到 **172** 总属性点（原验证范围 141/151/161） | ❌ **未落地**（OQ2） |
+| **X4** | `floor-and-boss-definitions.md` | **已闭合 2026-12-25（C-1）。** `POINT_VALUE = 1` 让三个 band 落在 141/151/161，与验证范围逐字相同，穷举无需扩 | ✅ 已闭合 |
 
 ### 本系统引用的其他文档值
 
@@ -501,7 +504,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 **② 守恒式是等号，不是上界。** 系统 7 只能查上界（`spentPoints` 不在它的片里）。**「左边更大」意味着玩家静默变强**，必须由本系统或系统 8 的组装拒绝——不能指望 7。
 
-**③ `POINT_VALUE = 2` 是用户裁定，但它超出了验证范围。** band 2 因此达到 172 总属性点，而系统 4 的三面墙只在 141/151/161 上验证过互逆。这不是「错的」，是「未验证的」——OQ2 记录它，Stage A 必须重跑穷举。
+**③ `POINT_VALUE` 已由 C-1 定回 1（2026-12-25）。** 三个 band 的总属性点恰为 141/151/161，落在系统 4 的三墙验证范围内，穷举无需重跑。旧值 2 让 band 0 达 160、band 2 达 200，两级都超出验证范围 —— 那才是「未验证的」状态，已解除。
 
 ### 反向前提：本系统施加给下游的义务
 
@@ -521,7 +524,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 | # | 断言 | 验证方式 |
 |---|---|---|
 | **AC1** | `spendPoint('POW')` → `unspentPoints −1`、`points.POW +1` | 字面量 |
-| **AC2** | `points.POW = 3` → `pointBonus = 6`（`POINT_VALUE = 2`） | 字面量 |
+| **AC2** | `points.POW = 3` → `pointBonus = 3`（`POINT_VALUE = 1`） | 字面量 |
 | **AC3** | `unspentPoints = 0` 时 `spendPoint` → 拒绝（`no-points-to-spend`），状态不变 | 边界 |
 | **AC4** | `spendPoint('HP')` → 拒绝（`unknown-attribute`） | 边界 |
 | **AC5** | 四个属性名恰为 `POW/SPD/RES/VIT` | 类型 |
@@ -582,15 +585,15 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 | # | 问题 | 阻塞什么 | 何时能答 |
 |---|---|---|---|
-| **OQ1** | **`POINT_VALUE = 2` 是由用户裁定，还是可由系统 4 的穷举推翻？** band 2 因此达 172 总属性点，超出验证过的 161。若 Stage A 显示三面墙在 172 上不再互逆（或「堆一个属性」能过墙），这个 2 必须降回 1。 | 后期等级是否压过配装 | Stage A（需重跑系统 4 的穷举） |
+| **OQ1** | ~~`POINT_VALUE` 该取多少~~ **已裁定 2026-12-25（C-1）：取 1。** 三个 band 落在 141/151/161，在系统 4 的验证范围内。若 Stage A 实测「堆一个属性」能过墙，那是墙构造或数据的问题，不是这个值的问题。 | — | ✅ 已闭合 |
 | **OQ2** | **不设单属性上限的代价有多大？** 19 点全投 POW 让伤害相对基值涨 5–10 倍（视敌人护甲），其余三属性形同虚设。用户裁定不设上限，但系统 5 F6 的「五个可辨选择轴」需要一个下限保护。 | 极端分配是否退化成一个轴 | Stage A；或由系统 5 的边际价值论证回答 |
-| **OQ3** | **`points × POINT_VALUE` 由谁加进 `Σflat`，会不会被加两次？** 系统 5 的 `Σflat` 已定义含「升级点」，而系统 8 的 X1 已定由 8 输出 `Σflat`。若 8 加一次、5 再加一次，`POINT_VALUE` 实际变成 4。这是**双乘风险**，不是调参。 | F1 是否被重复计入 | 系统 8 复审时确认 |
+| **OQ3** | ~~**`points × POINT_VALUE` 由谁加进 `Σflat`，会不会被加两次？**~~ **✅ 已闭合 2026-12-25（C-2）：唯一折点是系统 8 的 `compose(equipped, points, deriveAffixes)`，系统 5 的 F5 不再加 base 也不再加 points。** 双乘风险由签名消除，不是靠约定。 | F1 是否被重复计入 | ✅ 已闭合 |
 | **OQ4** | **守恒式等号校验的归属：本系统还是系统 8？** 本系统不拥有片，无法在 `parse` 里校验；系统 8 拥有 `equip` 片但不知道 `unspentPoints`。二者都不完整。需要一个跨片校验点。 | E4 的拒绝能否真正落地 | 系统 8 复审或信封扩展时 |
-| **OQ5** | **`POINT_VALUE` 是否该按 band 递减？** 若 band 2 的 78 点过强，可改为 2/1.5/1（但点数必须是整数，会变成 2/2/1 这种台阶）。 | 后期强度的曲线形状 | Stage A |
+| **OQ5** | **`POINT_VALUE` 是否该按 band 递减？** 若 band 2 的加点贡献过强，可改为按 band 递减（但点数必须是整数，会变成台阶）。**C-1 已定 1，此问在 1 下不成立**——等级占比仅 24%，无递减必要。 | 后期强度的曲线形状 | ✅ 随 C-1 关闭 |
 
 **不构成 open question 的三件事**（已定）：
 
-- **每点 +2** —— 用户裁定 2026-12-04（OQ1 记录其未验证性，但不改裁定）。
+- **每点 +1** —— C-1 裁定 2026-12-25，三个 band 落在 141/151/161（系统 4 的验证范围）。
 - **respec 全部退回** —— 用户裁定 2026-12-04。
 - **不设单属性上限** —— 用户裁定 2026-12-04（OQ2 记录其代价）。
 

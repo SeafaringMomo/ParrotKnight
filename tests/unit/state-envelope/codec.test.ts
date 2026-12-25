@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createCodec, createRegistry, roundTrip, versionVerdict } from '../../../src/game/save';
 import type { EnvelopeChain, SliceDef } from '../../../src/game/save';
 
-const meta = { savedAt: 0, gameBuild: 'test' };
+const meta = { savedAt: 0, gameBuild: 'test', tickHz: 60, seed: 7, affixAlgoVersion: 1 };
 
 /** A trivial slice whose parse accepts any object. */
 function slice(key: string, version = 1, essential = true): SliceDef {
@@ -567,7 +567,7 @@ describe('encode refuses to write a save it cannot read (C-1, C-4)', () => {
   it('does not mutate the caller state or meta', () => {
     const codec = codecOf([slice('a'), slice('b')], 3);
     const state = { b: 2, a: 1 };
-    const inputMeta = { savedAt: 5, gameBuild: 'g' };
+    const inputMeta = { savedAt: 5, gameBuild: 'g', tickHz: 60, seed: 7, affixAlgoVersion: 1 };
     const before = JSON.parse(JSON.stringify(state));
     const metaBefore = JSON.parse(JSON.stringify(inputMeta));
     codec.encode(state, inputMeta);
@@ -579,14 +579,14 @@ describe('encode refuses to write a save it cannot read (C-1, C-4)', () => {
 describe('meta is validated as integer seconds (C-6)', () => {
   it('refuses a fractional or negative savedAt on encode', () => {
     const codec = codecOf([slice('a')], 3);
-    expect(codec.encode({ a: {} }, { savedAt: 1.5, gameBuild: 'g' })).toMatchObject({ ok: false, reason: 'invalid-meta' });
-    expect(codec.encode({ a: {} }, { savedAt: -1, gameBuild: 'g' })).toMatchObject({ ok: false, reason: 'invalid-meta' });
-    expect(codec.encode({ a: {} }, { savedAt: NaN, gameBuild: 'g' })).toMatchObject({ ok: false, reason: 'invalid-meta' });
+    expect(codec.encode({ a: {} }, { savedAt: 1.5, gameBuild: 'g', tickHz: 60, seed: 7, affixAlgoVersion: 1 })).toMatchObject({ ok: false, reason: 'invalid-meta' });
+    expect(codec.encode({ a: {} }, { savedAt: -1, gameBuild: 'g', tickHz: 60, seed: 7, affixAlgoVersion: 1 })).toMatchObject({ ok: false, reason: 'invalid-meta' });
+    expect(codec.encode({ a: {} }, { savedAt: NaN, gameBuild: 'g', tickHz: 60, seed: 7, affixAlgoVersion: 1 })).toMatchObject({ ok: false, reason: 'invalid-meta' });
   });
 
   it('rejects a fractional savedAt in bytes as a malformed envelope', () => {
     const codec = codecOf([slice('a')], 3);
-    expect(codec.load(bytesOf({ meta: { savedAt: 1.5, gameBuild: 'g' } }))).toMatchObject({ ok: false, reason: 'malformed-envelope' });
+    expect(codec.load(bytesOf({ meta: { savedAt: 1.5, gameBuild: 'g', tickHz: 60, seed: 7, affixAlgoVersion: 1 } }))).toMatchObject({ ok: false, reason: 'malformed-envelope' });
   });
 });
 

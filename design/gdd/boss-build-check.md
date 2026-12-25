@@ -104,42 +104,44 @@ resolveBoss(build: SubmittedBuild, bossDef: BossDef) -> BossOutcome
 
 > **这是对索引契约的一处修正。** `systems-index.md` 写的是 `resolveBoss(build, bossDef, rng) → outcome`，同一句又说「`rng` 永远不能影响胜负」。签名里留一个永远不能用的参数，等于靠约定。系统 2 的 R6 已经提出改为两参（其 X1），**本系统按两参写**。
 
-**R2 — `SubmittedBuild` 是三块，本系统负责组装。**
+**R2 — `SubmittedBuild` 是三块，但**组装已在本系统之外完成**（C-2）。**
 
 ```
 SubmittedBuild = {
-  block:  StatBlock,                  # 系统 8：基础 + 装备
-  points: { POW, SPD, RES, VIT },     # 系统 12：加点（每点 +POINT_VALUE）
+  block:  StatBlock,                  # 系统 8：base + 装备 + 加点，已折好的最终属性
+  points: { POW, SPD, RES, VIT },     # 系统 12：加点（每点 +POINT_VALUE），仅供校验与展示
   stance: 'guard'|'burst'|'disrupt',  # 系统 14
 }
 ```
 
-**本系统不拥有这个类型**（索引第 31 行：它进系统 1 的信封，作为具名类型定义，不归任何游戏系统所有）。本系统只**读**它并组装出最终属性。
+**本系统不拥有这个类型**（索引第 31 行：它进系统 1 的信封，作为具名类型定义，不归任何游戏系统所有）。本系统只**读**它，**不做任何加法**。
 
-组装规则（调用系统 5 的 F5）：
+> **C-2 撤掉了本系统的组装职责（2026-12-25）。** 旧稿的 R2 在这里写 `final.POW = block.POW + points.POW × POINT_VALUE`，并在 R3 里把它说成「校验而非加法」。那条自述是错的：`block` 若已含加点，加它是双记；若不含，不加就是漏记 —— **两种读法都自洽，所以两种实现都会有人写**。而且它读的 `block.POW` **在系统 8 的类型上根本不存在**（8 是 `block.flat.POW`）。现在唯一的折点是 8 的 `compose(equipped, points, deriveAffixes)`，本系统读到什么就用什么。
+
+**最终属性就是 `block.flat`**：
 
 ```
-final.POW = block.POW + points.POW × POINT_VALUE
-final.SPD = block.SPD + points.SPD × POINT_VALUE
-final.RES = block.RES + points.RES × POINT_VALUE
-final.VIT = block.VIT + points.VIT × POINT_VALUE
-final.HP  = block.HP
+final.POW = block.flat.POW      # 已含 base 12 + 装备 + points × 1
+final.SPD = block.flat.SPD
+final.RES = block.flat.RES
+final.VIT = block.flat.VIT
+final.HP  = block.flat.HP       # HP 不可加点，见系统 12
+PEN       = block.PEN_permille  # 整数千分比，系统 3/8 的约定
 ```
 
 > **`HP` 没有加点项，这是系统 12 的既有决定。** 系统 12 的 `points` 只有四个键（`POW/SPD/RES/VIT`），`HP` 不在其中——它回答了系统 8 的 OQ1。**不要"顺手"给 `HP` 补一个加点项**，那会改变系统 12 的守恒律 `unspentPoints + Σpoints = level − 1`。
->
-> **`POINT_VALUE = 2` 是已加在 `block` 里还是本系统加？** 系统 8 的 X2 和系统 12 的 OQ3 都指出过 `Σflat` 的双记风险。**本系统的立场：`block` 里的值已经含加点**（系统 5 的 `Σflat` 已经折入「升级点」，见 `attributes-and-derived-stats.md:289`），所以上面那四行里的 `points × POINT_VALUE` **是一个校验项，不是一次加法**——见 R3。
 
-**R3 — 组装必须校验，不能盲目相加。**
+**R3 — 本系统做**恒等**校验，不做加法。**
 
 ```
-require block.POW ≥ points.POW × POINT_VALUE     # 否则是双记 or 缺记
-require Σpoints ≤ level − 1                       # 系统 12 的守恒律上界
+require block.flat is a complete StatBlock            # 五属性 + pct + PEN_permille 全在场
+require every flat[attr] >= 1                          # 系统 5 的下钳；0 会让 F2 除零
+require block.PEN_permille ∈ [0, 900]                  # 系统 3/8 的钳值
 ```
 
-**本系统是唯一同时看见 `block` 与 `points` 的地方**，所以它必须做这个校验——系统 7 只看得到 `unspentPoints ≤ level − 1`，系统 8 只看得到装备。
+**三条都是恒等检查：不满足就抛 `BuildError`，不修补、不相加、不钳制。**
 
-> **这是系统 12 的 OQ4 一直在找的那个「跨片检查点」。** 守恒律 `unspentPoints + Σpoints = level − 1` 横跨 `levels` 与 `equip` 两片，**两个 `parse` 都看不全**。本系统不是 `parse`，但它是在运行期唯一能同时读到两边的纯函数。**记录为 X2，正式的责任归属仍需在信封层决定。**
+> **为什么本系统不再是"跨片检查点"。** 系统 12 的 OQ4 原指望在这里做 `unspentPoints + Σpoints = level − 1`。**C-2 之后本系统拿不到 `level`**（它不在 `SubmittedBuild` 里，也不该在——那会让墙依赖等级片的形状）。所以**那个守恒式仍然无家**，本系统不再冒充它的落点。**OQ4 保持未闭合**，正确的位置是信封层或系统 7 与 12 的共享校验，见系统 12 的 X2。
 
 **R4 — 判定用系统 6 的时间线模型，不用系统 4 F6 的单源公式。**
 
@@ -264,50 +266,48 @@ checks: [
 
 ## Formulas
 
-### F1 — 组装（校验，不是加法）
+### F1 — 读取最终属性（恒等，不组装、不加法）
 
-The `assembleBuild` formula is defined as:
+The `readFinal` step is defined as:
 
 ```
-assembleBuild(build) -> final
-  final.POW = build.block.POW
-  final.SPD = build.block.SPD
-  final.RES = build.block.RES
-  final.VIT = build.block.VIT
-  final.HP  = build.block.HP
+readFinal(build) -> final
+  final.POW = build.block.flat.POW
+  final.SPD = build.block.flat.SPD
+  final.RES = build.block.flat.RES
+  final.VIT = build.block.flat.VIT
+  final.HP  = build.block.flat.HP
+  PEN       = build.block.PEN_permille
 ```
 
-**本系统不做属性加法。** `block` 已经是系统 8 组装好、系统 5 的 `Σflat` 折过加点的最终属性。上式的五个等式**全部是恒等**——它们的作用是让 R3 的校验有一个明确的比较对象。
+**本系统不组装、不做属性加法。** `block.flat` 已经是系统 8 的 `compose(equipped, points, deriveAffixes)` 折好 base + 装备 + 加点的**最终属性**（C-2）。上式的五个等式**全部是恒等**。
 
 **Variables:**
 
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
-| `block` | `StatBlock` | 见系统 8 | 系统 8 | 已含加点与装备的最终属性 |
-| `points` | `{POW,SPD,RES,VIT}` | 每项 ≥ 0 | 系统 12 | 加点，仅用于校验 |
-| `POINT_VALUE` | int | 2 | 系统 12 | 每点属性价值，仅用于校验 |
-| `level` | int | 1–40 | 系统 7 | 当前等级 |
+| `block` | `StatBlock` | 见系统 8 | 系统 8 | `flat` 是最终属性；`PEN_permille` 是整数千分比 |
+| `points` | `{POW,SPD,RES,VIT}` | 每项 ≥ 0 | 系统 12 | 加点，**本系统不再用它校验**（拿不到 `level`，见 R3） |
+| `stance` | enum | 三值 | 系统 14 | 姿态 |
 
-**Output Range:** 恒等于 `block` 的五个字段。
+**Output Range:** 恒等于 `block.flat` 的五个字段，加上 `PEN_permille`。
 
-**Example:** `block = {POW 52, SPD 34, RES 10, VIT 20, HP 75}`，`points = {POW 6, SPD 2, RES 0, VIT 0}`，`level 25`：
+**Example:** `block.flat = {POW 52, SPD 34, RES 10, VIT 20, HP 75}`、`PEN_permille = 480`：
 
 ```
-block.POW 52 ≥ points.POW 6 × 2 = 12    ✅
-Σpoints = 8 ≤ level − 1 = 24             ✅
-final = {52, 34, 10, 20, 75}             （与 block 相同）
+final = {52, 34, 10, 20, 75}, PEN = 0.480
 ```
 
 **Boundaries:**
 
 | Input | Result |
 |---|---|
-| `block.POW = 12`, `points.POW = 0` | 通过，`final.POW = 12` |
-| `block.POW = 10`, `points.POW = 6` | **拒绝** `points-not-folded`（10 < 12） |
-| `Σpoints = 25`, `level = 25` | **拒绝** `points-over-budget`（25 > 24） |
-| `points` 含 `HP` 键 | **拒绝** `hp-not-allocatable` |
+| `flat` 五项全在场且 ≥ 1 | 通过 |
+| 任一 `flat[attr] = 0` | **拒绝** `build-inconsistent`（系统 5 的下钳被绕过） |
+| `PEN_permille` 越出 `[0,900]` | **拒绝** `build-inconsistent` |
+| `points` 含 `HP` 键 | **拒绝** `hp-not-allocatable`（形状错误，在组装时已该被系统 12 拦住） |
 
-**Invariants:** `final` 与 `block` 逐字段相同。**本系统绝不修改属性值**——它只决定「这份配装是否自洽」。
+**Invariants:** `final` 与 `block.flat` 逐字段相同。**本系统绝不修改属性值**——它只读。
 
 ### F2 — 净 TTK（时间线模型，二分求解）
 
@@ -539,11 +539,13 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 **处置**：这是调用方的责任（系统 16 / 18）。`resolveBoss` 的入参类型不可为空——**`null` 在类型层就该被拒绝**，而不是在函数体里返回一个「假的失败」。返回假失败会让连败计数器 +1，而玩家其实什么都没做。
 
-### E6 — `points` 与 `block` 不自洽
+### E6 — `block.flat` 形状不完整或值越界
 
-**若 `block.POW < points.POW × POINT_VALUE`**（例如存档迁移把加点写丢了一半）：**拒绝**，返回 `bundle-inconsistent`，不判过也不判败。
+**若任一 `flat[attr] < 1`、`flat` 缺键、或 `PEN_permille` 越出 `[0,900]`**（例如存档迁移把某字段写丢）：**拒绝**，抛 `build-inconsistent`，不判过也不判败。
 
 **处置**：**不是一次失败**，是一次错误。若判败，玩家会以为配装有问题；若判过，错误被掩盖。见 E7 的处理方式——本系统的错误必须与判定分离。
+
+> **旧稿这里是 `block.POW < points.POW × POINT_VALUE → points-not-folded`，已删除（C-2）。** 那条检查要求本系统同时拿到 `level`（算守恒上界）与一个**已含加点的 `block`** 却又要重算加点 —— 它既拿不到 `level`，重算也是双记。形状校验是它能诚实地做的全部。
 
 ### E7 — 错误与失败的区分
 
@@ -643,7 +645,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 | `DRpermille` 的 `750` 上限 | 系统 6 F3 | 改了会让玩家永不免疫（该上限的用途就是「永不免疫」） |
 | `CORROSION_ONSET_SEC = 20` | 系统 4 | 墙的数值 |
 | `COMPANION_DAMAGE` / `COMPANION_PERIOD` | 系统 14 | 随从的数值 |
-| `POINT_VALUE = 2` | 系统 12 | 加点的数值 |
+| `POINT_VALUE = 1` | 系统 12（C-1） | 加点的数值（折进 `block.flat`，本系统不读它） |
 | 三条腿的判据方向（`<` / `≤` / `>`） | 本系统，但**不开放** | 见 E2 / E3：方向是设计决定，不是调参 |
 
 **旋钮交互**：
@@ -753,11 +755,11 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 | # | 断言 | 验证方式 |
 |---|---|---|
 | **AC1** | `resolveBoss.length === 2` | 字面 |
-| **AC2** | `final` 与 `block` 逐字段相同（本系统不修改属性） | 字面 |
-| **AC3** | `block.POW 10, points.POW 6` → 抛 `points-not-folded` | 字面 |
-| **AC4** | `Σpoints = 25, level = 25` → 抛 `points-over-budget` | 边界 |
+| **AC2** | `final` 与 `block.flat` 逐字段相同（本系统不修改属性） | 字面 |
+| **AC3** | `block.flat.POW = 0` → 抛 `build-inconsistent` | 字面 |
+| **AC4** | `block.PEN_permille = 1000` → 抛 `build-inconsistent`（越出 `[0,900]`） | 边界 |
 | **AC5** | `points` 含 `HP` 键 → 抛 `hp-not-allocatable` | 字面 |
-| **AC6** | `block.POW 52, points.POW 6, level 25` → 通过 | 字面 |
+| **AC6** | `block.flat = {52,34,10,20,75}`、`PEN_permille = 480` → `final` 相同、`PEN = 0.480` | 字面 |
 
 ### B 组 — 净 TTK（F2）
 

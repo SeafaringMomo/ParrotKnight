@@ -64,14 +64,25 @@
   "schemaVersion": 3,
   "sliceVersions": { "rngCursor": 1, "equipped": 1, "bag": 2 },
   "slices": { "rngCursor": {...}, "equipped": {...}, "bag": [...] },
-  "meta": { "savedAt": 1795300000, "gameBuild": "0.4.1" }
+  "meta": { "savedAt": 1795300000, "gameBuild": "0.4.1",
+            "tickHz": 60, "seed": 12345, "affixAlgoVersion": 1 }
 }
 ```
 
 - `schemaVersion` — **单调递增整数**，从 1 开始。不是字符串，不是语义化版本。整数是硬要求（见 C-6）：链条靠整数推进，且 `JSON.stringify(NaN)` 会把它写成 `null`。
 - `sliceVersions` — 一张 `{片名 → 整数}` 映射，记录每片**写入时**的版本。这是片级迁移的唯一输入来源；由**信封拥有**（它只存键和整数，不读片内字段）。
 - `slices` — 一张扁平表，键是**片名**（属于 C-2 的闭集），值是该系统独占的数据。**信封不认识片里的字段**——它只搬运，不解释。
-- `meta` — 存档的元数据，不属于任何系统。`savedAt` 是整数秒的 Unix 时间戳，由**调用方**（系统 20）在 `encode` 前写入；`gameBuild` 是写档时的构建标识，只用于诊断，不参与迁移决策。
+- `meta` — 存档的元数据。**五个字段，全部必需，全部整数。** `savedAt` 由**调用方**（系统 20）在 `encode` 前写入；`gameBuild` 是写档时的构建标识，只用于诊断，不参与迁移决策；`tickHz` 与 `seed` 归系统 2（世界 tick 率与随机种子，重放拒绝与逐位复现都需要它们）；`affixAlgoVersion` 归系统 3（词条派生算法版本）。
+
+> **`meta` 从两字段扩到五字段（2026-12-25，N-2/C-7）。** 旧稿把 `meta` 钉死为 `{savedAt, gameBuild}` 并在 C-3 阶段 1 校验「恰两键」，但**已有三处要求写进去**：系统 2 的 `tickHz` 与 `seed`（其 X3/`counter-rng.md:425`）、系统 3 的 `affixAlgoVersion`（其 F4b/`item-and-affix-model.md:407`）。三者「要求存在且禁止存在」——存档格式死锁。**落点按 C-7 的处方选 `meta`，由系统 1 拥有 schema**：它们是**与任何切片无关的全局参数**，放进某个片会让该片的主人多管别人的字段，而这正是 C-4 禁止的。
+
+| `meta` 字段 | 类型 | 生产者 | 为什么在 `meta` 而不是某个片 |
+|---|---|---|---|
+| `savedAt` | int（Unix 秒） | 20 | 存档时刻，不属于任何片的语义 |
+| `gameBuild` | string | 20 / 32 | 诊断用，不参与迁移 |
+| `tickHz` | int（30 或 60） | 2 | 世界参数，须在任何片 `parse` 之前可读（重放拒绝发生在阶段 2） |
+| `seed` | uint32 | 2 | 世界随机流的根，同上；放进 `rng` 片会让「拒绝一个未来版本的片」与「读种子」耦合 |
+| `affixAlgoVersion` | int ≥ 1 | 3 | 物品派生规则版本，`bag` 与 `equip` **两片**共读，放任何一片都会变成跨片耦合 |
 
 **三个"state"名字必须分清，否则接口不可实现：**
 
@@ -79,7 +90,7 @@
 |---|---|---|
 | `SaveFile` | `{schemaVersion, sliceVersions, slices, meta}` | **只存在于字节边界** |
 | `SliceMap` | `slices` 那一张扁平表本身（内存中的游戏状态） | 运行时 |
-| `EnvelopeMeta` | `{savedAt, gameBuild}` | 只存在于字节边界与 `encode` 参数 |
+| `EnvelopeMeta` | `{savedAt, gameBuild, tickHz, seed, affixAlgoVersion}` | 只存在于字节边界与 `encode` 参数 |
 
 `encode(slices: SliceMap, meta: EnvelopeMeta)` 往字节里**盖章** `schemaVersion = CURRENT` 与各片的 `sliceVersions`；`decode`/`load` 返回 `SliceMap`。运行时没有人持有 `SaveFile`——它一读出来就被拆开。
 
@@ -112,8 +123,8 @@
 | 片键（`SLICE_KEYS`） | 片内字段（由拥有者定义） | 拥有者 |
 |---|---|---|
 | `rng` | `cursor`（即索引的 `rngCursor`） | 2 counter-rng |
-| `equip` | `equipped`、`submittedBuild`（8 装配、12 加点、14 姿态共同决定的提交快照） | 8 equipment-and-statblock |
-| `bag` | `items[]`、`capacity` | 19 bag-cap（物品形状归 3） |
+| `equip` | `equipped`、`submittedBuild`（`block` 已折好 base+装备+加点，C-2；`points` 由 12 在提交时拷入；`stance` 由 14 写） | 8 equipment-and-statblock |
+| `bag` | `items[]`、`capacity`、`filterPresets` | 19 bag-cap（物品形状归 3） |
 | `essence` | `value`、`accumulator` | 13 essence-and-dismantle |
 | `progression` | `floor`、`consecutiveBossLosses`、`checksThisAbsence`、`cleared` | 16 run-progression |
 
@@ -122,11 +133,11 @@
 > **对片版本的影响：`progression` 升到 `version: 2`，迁移是 `migrate: { 1: (raw) => ({ ...raw, cleared: false }) }`。** 旧存档（三字段）迁移后 `cleared = false` 是正确的默认——达到第 15 层但未通关与旧存档语义一致。`cleared` 的 `make()` 默认值同样是 `false`。这是片级 `version` 递增的用途本身（C-2：片版本独立于 `schemaVersion`），不需要动 `schemaVersion`，也不需要动 `SLICE_KEYS`（片键不变）。
 | `levels` | `level`、`xp`、`unspentPoints` | 7 xp-and-levels / 12 attribute-points |
 | `chests` | `queue`、`pending` | 11 chest-system |
-| `session` | `lastSeenAt` | 20 save-persistence |
+| `session` | `currentSessionId`、`lastSeenAt`、`absenceSettled`、`autoOpenChests` | 20 save-persistence |
 
 **索引 C-4 的表头据此改写为「片键 / 片内字段 / 拥有者」**，否则 `rngCursor`、`floor` 会被误读成片键，而 C-2 要求片键逐字匹配（Cross-References 记录这次改写）。
 
-`submittedBuild` 是唯一跨三个系统的字段：它的**形状**由 8 定义（gear）+ 12（points）+ 14（stance）组合，但它在 `equip` 片内、由系统 8 组装并写入——**不是一个独立片，也不属于信封**。
+`submittedBuild` 是唯一跨三个系统的字段：它的 `block` 由 8 的 `compose` 折好（**已含 base + 装备 + 加点**，C-2），`points` 在提交时从 12 拷贝，`stance` 由 14 写。它在 `equip` 片内、由系统 8 组装并写入——**不是一个独立片，也不属于信封**。
 
 **未注册的片名是错误，不是忽略——但检查发生在信封链之后**（见 C-3 阶段 4）。一个片改名后，旧名要靠信封链搬成新名；只有在链跑完后仍不属于闭集的键，才是"有人加了数据却没登记"。
 
@@ -137,7 +148,7 @@
 | 阶段 | 做什么 | 可能的失败 |
 |---|---|---|
 | 0 parse | `JSON.parse(bytes)` | `malformed-envelope` |
-| 1 validate | 四键齐全；`schemaVersion` 是整数 ≥ 1；`sliceVersions` 是 `{string→int ≥ 1}` 且每个**在场**片都有版本；`slices` 是对象；`meta` 是 `{savedAt: 整数 ≥ 0, gameBuild: string}` | `malformed-envelope` |
+| 1 validate | 四键齐全；`schemaVersion` 是整数 ≥ 1；`sliceVersions` 是 `{string→int ≥ 1}` 且每个**在场**片都有版本；`slices` 是对象；`meta` 是五字段对象（`savedAt` 整数 ≥ 0、`gameBuild` 字符串、`tickHz ∈ {30,60}`、`seed` 是 uint32、`affixAlgoVersion` 是整数 ≥ 1） | `malformed-envelope` |
 | 2 版本裁决 | `stored < CURRENT` 继续；`= CURRENT` 跳到阶段 4；`> CURRENT` 拒绝 | `unknown-schema-version` |
 | 3 信封链 | 对 `v ∈ [stored, CURRENT)` 调 `ENVELOPE_MIGRATIONS[v](saveFile)` | `envelope-migration-failed` / `migration-chain-incomplete` |
 | 4 注册检查 | `slices` 每个键必须属于 `SLICE_KEYS` | `unregistered-slice` |
@@ -215,7 +226,7 @@ JSON.parse(JSON.stringify(slices)) toStrictEqual 等于 slices   // 抓 Map/Set/
 | `BigInt` / 循环引用 | `BigInt` 保留、**循环成功** | **抛异常** | 需 `encode` 返回 Result（见下） |
 | **类实例** | **成功，剥原型** | 丢方法 | **只有第三条抓** |
 
-`BigInt` 与循环引用会让 `JSON.stringify` **抛异常**，所以 `encode` 必须返回 `EncodeResult` 而非裸字符串，把抛异常变成 `{ ok: false, reason: "unserializable" }`——否则最糟的时刻（保存中）才炸。`EncodeResult` 另有 `invalid-meta`（`savedAt` 非整数或为负、`gameBuild` 非字符串，C-6）与 `unregistered-slice-key`（`slices` 里有注册表不认识的键——**`encode` 绝不写出自己读不回的档**）。
+`BigInt` 与循环引用会让 `JSON.stringify` **抛异常**，所以 `encode` 必须返回 `EncodeResult` 而非裸字符串，把抛异常变成 `{ ok: false, reason: "unserializable" }`——否则最糟的时刻（保存中）才炸。`EncodeResult` 另有 `invalid-meta`（`savedAt` 非整数或为负、`gameBuild` 非字符串、`tickHz` 不在 `{30,60}`、`seed` 非 uint32、`affixAlgoVersion` 非 ≥1 的整数，C-6）与 `unregistered-slice-key`（`slices` 里有注册表不认识的键——**`encode` 绝不写出自己读不回的档**）。
 
 **C-6. 时长一律整数秒。**
 

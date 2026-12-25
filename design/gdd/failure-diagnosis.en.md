@@ -773,7 +773,7 @@ Decide win/loss (→ 15/6), compose stats (→ 5/8/12), alter wall numbers (→ 
 | `combat-resolution.md` | E6 | `permastunned` is a data error ← E4 |
 | `attributes-and-derived-stats.md` | F1 / F3 / F4 | `playerDamage`, `effArmor`/`DR‰`/`hitTaken`, `maxHp` ← F1 |
 | `attributes-and-derived-stats.md` | 289 | `Σflat` already folds in points ← R10 / F1 |
-| `attribute-points-and-respec.md` | `POINT_VALUE = 2` | point value (validation only) ← F1 |
+| `attribute-points-and-respec.md` | `POINT_VALUE = 1` | point value (diagnostic display only; already folded into `block.flat`) ← F1 |
 | `companion-and-stances.md` | R2 / R3 / F1 | `STANCE_DEFS`, `enemyPenReduction` ← F1 / X1 |
 | `equipment-and-statblock.md` | 105 / 107 | `submittedBuild` freeze semantics ← R2 / R11b |
 | `floor-and-boss-definitions.md` | R6 / R7 | `axis` ↔ `checks[]` mapping ← R12 / F1 |
@@ -874,7 +874,7 @@ Every AC is independently verifiable: given input, assert output. **All literals
 
 | # | Assertion | Verification |
 |---|---|---|
-| **AC35** | Inject a build with `block.POW 10 / points.POW 6` → throw `DiagnosisMismatch` with `{leg, upstream, rederived}` | injection |
+| **AC35** | Inject a build with `block.flat.POW = 0` → throw `DiagnosisMismatch` with `{leg, upstream, rederived}` | injection |
 | **AC36** | Re-derived differs from upstream by 1 → **still throws** (tolerance 0) | injection |
 | **AC37** | `expect(() => diagnose(bad)).toThrow(DiagnosisMismatch)`, no partial object escapes, no `GameState` mutation | assertion |
 | **AC38** | `BuildError` is thrown by system 15; this system does not catch or translate it (tested at the call layer, not via `diagnose`) | call-layer test |

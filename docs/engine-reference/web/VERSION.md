@@ -10,7 +10,7 @@ game actually uses is read from its `package.json`, never from a setting.
 | **`engine.version`** | The bundler's version from `package.json` (Vite for a new project) |
 | **Installed at pin time** | PER PROJECT — the project's lockfile decides; see the Installed-Version Gap Warning |
 | **Project Pinned** | 2026-10-29 |
-| **Last Docs Verified** | 2026-10-29 (every page in this folder) |
+| **Last Docs Verified** | 2026-12-24 (`vue.md` added; every other page 2026-10-29) |
 | **LLM Knowledge Cutoff** | May 2025 |
 
 ## Pinned versions
@@ -33,6 +33,8 @@ its own lockfile.
 | `@types/three` | 0.186.0 | 2026-09-11 | — | — |
 | `phaser` | 4.2.1 | 2026-07-09 | 4.0.0, 2026-04-10 | — |
 | `pixi.js` | 8.22.0 | 2026-10-01 | 8.0.0, 2024-03-05 | — |
+| `vue` | 3.5.46 | (pinned by the template) | 3.0.0, 2020-09-18 | — |
+| `@vitejs/plugin-vue` | 6.0.11 | (pinned by the template) | 6.0.0 | `—` (peer: Vite `^5 \|\| ^6 \|\| ^7 \|\| ^8`, Vue `^3.2.25`) |
 
 - **Node for the whole set:** `^22.12 || ^24 || >=26` — Vitest 5's range, which
   sits inside Vite 8's and Playwright's.
@@ -44,6 +46,13 @@ its own lockfile.
   bundles three.js 0.186.1 into one plain script (`.claude/scripts/vendor-three.sh`,
   `.claude/skills/prototype/references/one-shot-files.md`), so a one-shot that
   grows into a web project keeps its three.js version. Change both together.
+- **Vue arrived later than this table.** `vue` and `@vitejs/plugin-vue` were
+  installed as dependencies (2026) but this page carried **no Vue entry** until
+  2026-12-24 — which is why a system could be designed against a UI library with
+  no version reference to check. See `vue.md`. **The Vue pair is pinned by the
+  template, not by the two-week rule**, because no publish dates were read for
+  them; if they are upgraded, source their dates from the npm registry and move
+  them into the dated rows above.
 
 Sources: the npm registry (`registry.npmjs.org/<package>`: `time`, `engines`,
 `peerDependencies`, `types`), read 2026-10-29. **[S]** — sourced: read in the

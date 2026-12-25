@@ -60,11 +60,15 @@
 
 **R3 — `EnemyRow` 是直接整数，敌人不带五属性。**
 ```
-{ enemyId, family, slot, armor, hp, damage, periodMs, incomingPEN, stunMsBase }
+{ enemyId, family, slot, armor, hp, damage, periodMs, incomingPEN, stunMsBase, xpReward }
 ```
-`enemyId`、`family`（`brute`/`stalker`/`swarm`）、`slot`（`front`/`flank`/`rear`）是字符串，**其余六个是整数**。`family` 决定护甲与数值缩放（F1、F4），`slot` 是 `ENEMY_PEN_PROFILE` 与 `STUN_PROFILE` 的列索引（F2、F3）。**敌人与 Boss 永远不持有 `POW/SPD/RES/VIT/HP`。** 这是系统 5 的消费约定，理由必须在这里复述一次：Pillar 5 要求墙是**构造性**的——如果 Boss 也有一套属性，调 Boss 的属性就能让玩家过关，"提交未改的配装 5/5 必败"就变成概率事件而不是构造。**属性是玩家的语言，数值是敌人的语言，两者不互通。**
+`enemyId`、`family`（`brute`/`stalker`/`swarm`）、`slot`（`front`/`flank`/`rear`）是字符串，**其余七个是整数**。`family` 决定护甲与数值缩放（F1、F4），`slot` 是 `ENEMY_PEN_PROFILE` 与 `STUN_PROFILE` 的列索引（F2、F3）。**敌人与 Boss 永远不持有 `POW/SPD/RES/VIT/HP`。** 这是系统 5 的消费约定，理由必须在这里复述一次：Pillar 5 要求墙是**构造性**的——如果 Boss 也有一套属性，调 Boss 的属性就能让玩家过关，"提交未改的配装 5/5 必败"就变成概率事件而不是构造。**属性是玩家的语言，数值是敌人的语言，两者不互通。**
 
 `incomingPEN` 是**整数千分比**（`0–900`），与系统 3 的 `PEN_permille` 同单位、同理由：浮点相加会让离线重放逐位不一致（C-3）。`stunMsBase` 是整数毫秒。
+
+**`xpReward` 是正整数，单位是 XP 点（N-4，2026-12-24 补入）。** 它是系统 7 的唯一 XP 来源（`xp-and-levels.md:160`：「`EnemyRow.xpReward: int` 是唯一 XP 来源」），系统 10 也读它；而旧稿的 R3 九字段**没有它**——两处消费、零处产出，XP 因此在 schema 里没有来源。它现在进 R3，并受同一套加载期校验（`xpReward >= 1`，与 `damage >= 1` 同一条）。
+
+> **数值还需系统 10 的节奏锚点定。** 系统 10 算出「band 0 达到 `level_cap` 的 80% 需要每遭遇约 122 XP」（`auto-explore-and-encounters.md:31`），而系统 7 锚的是 `XP_BASE = 40`（一怪一级）。两者不一致，且都是未决 OQ（N-15）。**`xpReward` 是这张表的字段，但填什么值仍等那两个系统对齐** —— 本系统只负责让它存在且被校验。
 
 > **「每层 2–3 个 `EnemyRow`」不等于「同屏 3 个怪」。** art bible §6.3.1 的每屏上限是 **≤3 个角色体块 = 主角 + 随从 + 一次遭遇里最近的那一只**，所以同屏最多**一个**敌人。每层 2–3 个 `EnemyRow` 是**该层可排的遭遇种类**，由系统 10 逐个排出（一次遭遇一套阵容），不是同时上场。**这是本系统与 art bible 的接缝，必须写下来**：若系统 10 把一层的三个 `EnemyRow` 一次性摆上屏，它同时违反 §6.3.1 与 R3 的 `slot`（`front`/`flank`/`rear` 只有在一次遭遇内部才区分位置）。
 

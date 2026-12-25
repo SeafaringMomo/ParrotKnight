@@ -19,12 +19,25 @@ const CONTROLS = ['Arrows: move', 'P: pause', 'M: mute'];
 // player's key reach the game the same way.
 const down = new Set<string>(), hit = new Set<string>();
 const pressed = (code: string): boolean => hit.has(code); // true for one step after the key goes down
+
+// uiCapture: a DOM panel owns the keyboard while it is open (system 25, R10). The world
+// layer stops receiving keys — it is still simulating, the player just cannot operate it —
+// and Space/arrows are no longer preventDefault()ed, so the panel's own controls (a slider,
+// a grid, the submit button) receive them. Escape then reaches the panel instead of pausing.
+//
+// P is the exception, and it must be: 25's R10 and ADR-0001 both require pause to stay
+// reachable while a panel is open, or opening a panel loses pause entirely. P is a world
+// shortcut no panel binds, so it passes through the capture and nothing else does.
+const ALWAYS_WORLD = new Set(['KeyP']);
+let uiCapture = false;
+const worldTakes = (code: string): boolean => !uiCapture || ALWAYS_WORLD.has(code);
 addEventListener('keydown', e => {
   startAudio();
+  if (!worldTakes(e.code)) return; // the panel is handling this event
   if (!e.repeat) { down.add(e.code); hit.add(e.code); }
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
 });
-addEventListener('keyup', e => down.delete(e.code));
+addEventListener('keyup', e => { if (worldTakes(e.code)) down.delete(e.code); });
 addEventListener('pointerup', () => startAudio()); // a touch's pointerdown does not count as a gesture
 addEventListener('blur', () => down.clear());
 
@@ -143,8 +156,11 @@ let phaserTime = 0, lastFrame = clock.now(), stepping = false; // stepping: a fr
 const hook = {
   get scene() { return scene; },
   get state() { return state; },
-  press(code: string) { hit.add(code); },
-  hold(code: string, on: boolean) { if (on) down.add(code); else down.delete(code); },
+  press(code: string) { if (worldTakes(code)) hit.add(code); },
+  hold(code: string, on: boolean) { if (!worldTakes(code)) { down.delete(code); return; } if (on) down.add(code); else down.delete(code); },
+  /** The panel layer sets this while it owns the keyboard; a check can drive it directly. */
+  get uiCapture() { return uiCapture; },
+  set uiCapture(on: boolean) { uiCapture = on; if (on) { down.clear(); hit.clear(); } },
   // Phaser draws on every frame it runs, so draw=false is not separate here.
   step(n = 1) {
     stepping = true;

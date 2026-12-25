@@ -79,6 +79,15 @@ export function createCodec(deps: CodecDeps): Codec {
     if (typeof meta.gameBuild !== 'string') {
       return { ok: false, reason: 'invalid-meta', detail: 'gameBuild must be a string' };
     }
+    if (meta.tickHz !== 30 && meta.tickHz !== 60) {
+      return { ok: false, reason: 'invalid-meta', detail: `tickHz must be 30 or 60, got ${String(meta.tickHz)}` };
+    }
+    if (!isUint32Value(meta.seed)) {
+      return { ok: false, reason: 'invalid-meta', detail: `seed must be a uint32, got ${String(meta.seed)}` };
+    }
+    if (!Number.isInteger(meta.affixAlgoVersion) || meta.affixAlgoVersion < 1) {
+      return { ok: false, reason: 'invalid-meta', detail: `affixAlgoVersion must be an integer >= 1, got ${String(meta.affixAlgoVersion)}` };
+    }
 
     for (const key of Object.keys(slices)) {
       if (!registry.byKey.has(key)) {
@@ -96,7 +105,7 @@ export function createCodec(deps: CodecDeps): Codec {
         schemaVersion: current,
         sliceVersions,
         slices: sortKeys(slices),
-        meta: { savedAt: meta.savedAt, gameBuild: meta.gameBuild },
+        meta: { savedAt: meta.savedAt, gameBuild: meta.gameBuild, tickHz: meta.tickHz, seed: meta.seed, affixAlgoVersion: meta.affixAlgoVersion },
       };
       bytes = JSON.stringify(file);
     } catch (err) {
@@ -357,7 +366,7 @@ function validate(parsed: unknown): ValidateResult {
     return { ok: false, detail: 'sliceVersions is not a string-to-integer map' };
   }
   if (!isMeta(meta)) {
-    return { ok: false, detail: 'meta must be { savedAt: integer >= 0, gameBuild: string }' };
+    return { ok: false, detail: 'meta must be { savedAt: integer >= 0, gameBuild: string, tickHz: 30|60, seed: uint32, affixAlgoVersion: integer >= 1 }' };
   }
 
   // Every present slice must record the version it was written at (C-1); without
@@ -380,6 +389,11 @@ function validate(parsed: unknown): ValidateResult {
   };
 }
 
+/** A uint32: an integer in [0, 0xFFFFFFFF], and never -0 (system 3's rule). */
+function isUint32Value(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff && !Object.is(value, -0);
+}
+
 function isVersionMap(value: unknown): boolean {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   // Slice versions start at 1, exactly like schemaVersion (C-2, C-3).
@@ -395,7 +409,12 @@ function isMeta(value: unknown): boolean {
     typeof meta.savedAt === 'number' &&
     Number.isInteger(meta.savedAt) &&
     meta.savedAt >= 0 &&
-    typeof meta.gameBuild === 'string'
+    typeof meta.gameBuild === 'string' &&
+    (meta.tickHz === 30 || meta.tickHz === 60) &&
+    isUint32Value(meta.seed) &&
+    typeof meta.affixAlgoVersion === 'number' &&
+    Number.isInteger(meta.affixAlgoVersion) &&
+    meta.affixAlgoVersion >= 1
   );
 }
 

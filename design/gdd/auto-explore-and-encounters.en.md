@@ -135,7 +135,19 @@ rooms = { count: 20, types: int[20] }   # types[i] ∈ {0 = room, 1 = corridor}
 stepFloor(input: FloorInput) -> FloorResult
 ```
 
-`FloorInput` carries: current floor, `cursor`, player `StatBlock`, companion stance, rooms completed. `FloorResult` returns: new `cursor`, each `CombatOutcome`, whether the floor was cleared, whether the boss was reached, seconds elapsed. **No `Math.random`, no `Date.now`** — the clock is held by the caller (18 or the live loop).
+`FloorInput` carries: current floor, `cursor`, the **already-composed `player`** (i.e. system 8 `compose`'s `block.flat` + `PEN_permille`), the `StanceModifiers`, and rooms completed. `FloorResult` returns: new `cursor`, each `CombatOutcome`, whether the floor was cleared, whether the boss was reached, seconds elapsed. **No `Math.random`, no `Date.now`** — the clock is held by the caller (18 or the live loop).
+
+```ts
+interface FloorInput {
+  floor: int;
+  cursor: uint32;
+  player: { POW, SPD, VIT, HP, RES, PEN: int };   // = block.flat five attrs + PEN_permille
+  stance: StanceModifiers;                        // system 14's four multipliers
+  roomsDone: int;                                 // 0..20
+}
+```
+
+> **N-3/C-2: the old draft wrote this item as "the player's `StatBlock`", and that cannot feed `CombatInput`.** System 6's `CombatInput.player` wants five integers + `PEN` at the **top level**, whereas `StatBlock` is `{flat:{...}, PEN_permille}` — passing it whole is the wrong shape, and picking fields out of it bypasses this system's types. This system now explicitly receives **the already-composed top-level five attributes** (the same two fields of the `StatBlock` that 15 reads), and **carries `stance` through into `resolveFloorCombat`** (R2b's `companion.stance`); without it, stance is inert in ordinary combat. This system still does no attribute composition — it only arranges system 8's output into the shape system 6 wants.
 
 ### States and Transitions
 

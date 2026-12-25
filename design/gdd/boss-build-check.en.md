@@ -104,42 +104,44 @@ resolveBoss(build: SubmittedBuild, bossDef: BossDef) -> BossOutcome
 
 > **This is a correction to the index contract.** `systems-index.md` writes `resolveBoss(build, bossDef, rng) → outcome`, and the same sentence says "`rng` must never affect the outcome". Leaving a parameter that can never be used in the signature means relying on convention. System 2's R6 already proposed the two-parameter form (its X1); **this system is written as two parameters**.
 
-**R2 — `SubmittedBuild` is three blocks, and this system assembles them.**
+**R2 — `SubmittedBuild` is three blocks, but assembly already happened outside this system (C-2).**
 
 ```
 SubmittedBuild = {
-  block:  StatBlock,                  # system 8: base + gear
-  points: { POW, SPD, RES, VIT },     # system 12: points (+POINT_VALUE each)
+  block:  StatBlock,                  # system 8: base + gear + points, the already-folded final attributes
+  points: { POW, SPD, RES, VIT },     # system 12: points (+POINT_VALUE each), for validation and display only
   stance: 'guard'|'burst'|'disrupt',  # system 14
 }
 ```
 
-**This system does not own the type** (systems-index line 31: it lives in system 1's envelope as a named type, owned by no game system). This system only **reads** it and assembles the final attributes.
+**This system does not own the type** (systems-index line 31: it lives in system 1's envelope as a named type, owned by no game system). This system only **reads** it and **does no addition**.
 
-Assembly rule (calling system 5's F5):
+> **C-2 removed this system's assembly duty (2026-12-25).** The old R2 wrote `final.POW = block.POW + points.POW × POINT_VALUE` here and called it "validation, not addition" in R3. That self-description was wrong: if `block` already includes the points, adding them double-counts; if it does not, not adding them loses them — **both readings are self-consistent, so both implementations would get written**. And the `block.POW` it read **does not exist on system 8's type** (8 is `block.flat.POW`). The only fold point now is 8's `compose(equipped, points, deriveAffixes)`; this system uses whatever it reads.
+
+**The final attributes are `block.flat`**:
 
 ```
-final.POW = block.POW + points.POW × POINT_VALUE
-final.SPD = block.SPD + points.SPD × POINT_VALUE
-final.RES = block.RES + points.RES × POINT_VALUE
-final.VIT = block.VIT + points.VIT × POINT_VALUE
-final.HP  = block.HP
+final.POW = block.flat.POW      # already includes base 12 + gear + points × 1
+final.SPD = block.flat.SPD
+final.RES = block.flat.RES
+final.VIT = block.flat.VIT
+final.HP  = block.flat.HP       # HP cannot be allocated, see system 12
+PEN       = block.PEN_permille  # integer permille, the system 3/8 convention
 ```
 
 > **`HP` has no point term, and that is system 12's existing decision.** System 12's `points` has only four keys (`POW/SPD/RES/VIT`); `HP` is not one of them — this answered system 8's OQ1. **Do not "helpfully" add an `HP` point term**; that would change system 12's conservation law `unspentPoints + Σpoints = level − 1`.
->
-> **Is `POINT_VALUE = 2` already inside `block`, or added here?** System 8's X2 and system 12's OQ3 both flagged the `Σflat` double-count risk. **This system's position: the values in `block` already include the points** (system 5's `Σflat` already folds in "level-up points", see `attributes-and-derived-stats.md:289`), so the `points × POINT_VALUE` in the four lines above **is a validation term, not an addition** — see R3.
 
-**R3 — Assembly must be validated, not blindly added.**
+**R3 — This system does **identity** validation, not addition.**
 
 ```
-require block.POW ≥ points.POW × POINT_VALUE     # otherwise it is double-counting or missing
-require Σpoints ≤ level − 1                       # system 12's conservation-law upper bound
+require block.flat is a complete StatBlock            # five attrs + pct + PEN_permille all present
+require every flat[attr] >= 1                          # system 5's lower clamp; 0 would divide by zero in F2
+require block.PEN_permille ∈ [0, 900]                  # system 3/8's clamp
 ```
 
-**This system is the only place that sees both `block` and `points`**, so it must do this check — system 7 only sees `unspentPoints ≤ level − 1`, system 8 only sees gear.
+**All three are identity checks: if one fails, throw `BuildError` — no patching, no adding, no clamping.**
 
-> **This is the "cross-slice checkpoint" system 12's OQ4 has been looking for.** The conservation law `unspentPoints + Σpoints = level − 1` spans the `levels` and `equip` slices, and **neither `parse` can see both halves**. This system is not a `parse`, but it is the only pure function that can read both at runtime. **Recorded as X2; the formal ownership still has to be decided at the envelope layer.**
+> **Why this system is no longer the "cross-slice checkpoint".** System 12's OQ4 had hoped to do `unspentPoints + Σpoints = level − 1` here. **After C-2 this system cannot receive `level`** (it is not in `SubmittedBuild`, and should not be — that would make the wall depend on the shape of the level slice). So **that conservation law is still homeless**, and this system no longer impersonates its home. **OQ4 stays open**; the right place is the envelope layer or a shared check between systems 7 and 12 — see system 12's X2.
 
 **R4 — The judgement uses system 6's timeline model, not system 4 F6's single-source formula.**
 
@@ -264,50 +266,48 @@ Consecutive losses, `checksThisAbsence` and the end-state judgement belong to sy
 
 ## Formulas
 
-### F1 — Assembly (validation, not addition)
+### F1 — Read the final attributes (identity, no assembly, no addition)
 
-The `assembleBuild` formula is defined as:
+The `readFinal` step is defined as:
 
 ```
-assembleBuild(build) -> final
-  final.POW = build.block.POW
-  final.SPD = build.block.SPD
-  final.RES = build.block.RES
-  final.VIT = build.block.VIT
-  final.HP  = build.block.HP
+readFinal(build) -> final
+  final.POW = build.block.flat.POW
+  final.SPD = build.block.flat.SPD
+  final.RES = build.block.flat.RES
+  final.VIT = build.block.flat.VIT
+  final.HP  = build.block.flat.HP
+  PEN       = build.block.PEN_permille
 ```
 
-**This system does no attribute addition.** `block` is already the final attribute set assembled by system 8 and folded with points by system 5's `Σflat`. **All five equalities above are identities** — their purpose is to give R3's validation an explicit object to compare against.
+**This system does no assembly and no attribute addition.** `block.flat` is already the **final attribute set** that system 8's `compose(equipped, points, deriveAffixes)` folded from base + gear + points (C-2). **All five equalities above are identities.**
 
 **Variables:**
 
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
-| `block` | `StatBlock` | see system 8 | system 8 | final attributes, points and gear included |
-| `points` | `{POW,SPD,RES,VIT}` | each ≥ 0 | system 12 | points, used for validation only |
-| `POINT_VALUE` | int | 2 | system 12 | value per point, used for validation only |
-| `level` | int | 1–40 | system 7 | current level |
+| `block` | `StatBlock` | see system 8 | system 8 | `flat` is the final attributes; `PEN_permille` is integer permille |
+| `points` | `{POW,SPD,RES,VIT}` | each ≥ 0 | system 12 | points, **this system no longer validates with them** (it has no `level`, see R3) |
+| `stance` | enum | three values | system 14 | stance |
 
-**Output Range:** always equal to `block`'s five fields.
+**Output Range:** always equal to `block.flat`'s five fields, plus `PEN_permille`.
 
-**Example:** `block = {POW 52, SPD 34, RES 10, VIT 20, HP 75}`, `points = {POW 6, SPD 2, RES 0, VIT 0}`, `level 25`:
+**Example:** `block.flat = {POW 52, SPD 34, RES 10, VIT 20, HP 75}`, `PEN_permille = 480`:
 
 ```
-block.POW 52 ≥ points.POW 6 × 2 = 12    ✅
-Σpoints = 8 ≤ level − 1 = 24             ✅
-final = {52, 34, 10, 20, 75}             (identical to block)
+final = {52, 34, 10, 20, 75}, PEN = 0.480
 ```
 
 **Boundaries:**
 
 | Input | Result |
 |---|---|
-| `block.POW = 12`, `points.POW = 0` | passes, `final.POW = 12` |
-| `block.POW = 10`, `points.POW = 6` | **reject** `points-not-folded` (10 < 12) |
-| `Σpoints = 25`, `level = 25` | **reject** `points-over-budget` (25 > 24) |
-| `points` containing an `HP` key | **reject** `hp-not-allocatable` |
+| all five `flat` fields present and ≥ 1 | passes |
+| any `flat[attr] = 0` | **reject** `build-inconsistent` (system 5's lower clamp was bypassed) |
+| `PEN_permille` outside `[0,900]` | **reject** `build-inconsistent` |
+| `points` containing an `HP` key | **reject** `hp-not-allocatable` (a shape error system 12 should already have caught when assembling) |
 
-**Invariants:** `final` and `block` are identical field by field. **This system never changes an attribute value** — it only decides whether the loadout is self-consistent.
+**Invariants:** `final` and `block.flat` are identical field by field. **This system never changes an attribute value** — it only reads.
 
 ### F2 — Net TTK (timeline model, solved by bisection)
 
@@ -538,11 +538,13 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 **Handling**: this is the caller's responsibility (system 16 / 18). `resolveBoss`'s input types cannot be nullable — **`null` should be rejected at the type layer**, not returned as a "fake failure" inside the function body. A fake failure would increment the loss counter when the player did nothing at all.
 
-### E6 — `points` and `block` are inconsistent
+### E6 — `block.flat` shape incomplete or value out of range
 
-**If `block.POW < points.POW × POINT_VALUE`** (e.g. a save migration lost half the points): **reject**, return `bundle-inconsistent` — neither a pass nor a fail.
+**If any `flat[attr] < 1`, `flat` is missing a key, or `PEN_permille` is outside `[0,900]`** (e.g. a save migration lost a field): **reject**, throw `build-inconsistent` — neither a pass nor a fail.
 
 **Handling**: **this is not a loss**, it is an error. A fail would make the player think the loadout is wrong; a pass would hide the error. See E7 for how this system separates errors from verdicts.
+
+> **The old text here was `block.POW < points.POW × POINT_VALUE → points-not-folded`, removed (C-2).** That check demanded this system hold `level` (to compute the conservation upper bound) and a `block` **that already includes the points** while recomputing the points — it has no `level`, and recomputing double-counts. Shape validation is all it can honestly do.
 
 ### E7 — Errors and failures are distinct
 
@@ -642,7 +644,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 | `DRpermille`'s `750` ceiling | system 6 F3 | changing it would make the player permanently immune (that ceiling's whole purpose is "never immune") |
 | `CORROSION_ONSET_SEC = 20` | system 4 | a wall value |
 | `COMPANION_DAMAGE` / `COMPANION_PERIOD` | system 14 | companion values |
-| `POINT_VALUE = 2` | system 12 | a points value |
+| `POINT_VALUE = 1` | system 12 (C-1) | a points value (folded into `block.flat`; this system does not read it) |
 | the three legs' test directions (`<` / `≤` / `>`) | this system, but **not exposed** | see E2 / E3: the directions are design decisions, not tuning |
 
 **Knob interactions**:
@@ -751,11 +753,11 @@ Its only visual relevance is **the data shape the diagnosis screen needs** (see 
 | # | Assertion | How verified |
 |---|---|---|
 | **AC1** | `resolveBoss.length === 2` | literal |
-| **AC2** | `final` is identical to `block` field by field (this system changes no attribute) | literal |
-| **AC3** | `block.POW 10, points.POW 6` → throws `points-not-folded` | literal |
-| **AC4** | `Σpoints = 25, level = 25` → throws `points-over-budget` | boundary |
+| **AC2** | `final` is identical to `block.flat` field by field (this system changes no attribute) | literal |
+| **AC3** | `block.flat.POW = 0` → throws `build-inconsistent` | literal |
+| **AC4** | `block.PEN_permille = 1000` → throws `build-inconsistent` (outside `[0,900]`) | boundary |
 | **AC5** | `points` containing an `HP` key → throws `hp-not-allocatable` | literal |
-| **AC6** | `block.POW 52, points.POW 6, level 25` → passes | literal |
+| **AC6** | `block.flat = {52,34,10,20,75}`, `PEN_permille = 480` → `final` identical, `PEN = 0.480` | literal |
 
 ### Group B — Net TTK (F2)
 

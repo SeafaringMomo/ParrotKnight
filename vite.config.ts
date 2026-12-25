@@ -3,6 +3,7 @@
 //                         inlined, which every check opens from disk
 // Vitest reads the test block; Playwright has its own config.
 import { defineConfig } from 'vitest/config';
+import vue from '@vitejs/plugin-vue';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
 export default defineConfig(({ mode }) => ({
@@ -12,7 +13,10 @@ export default defineConfig(({ mode }) => ({
   // so Vite hashes them and the single file inlines them. A public folder would
   // not be inlined, so there is none.
   publicDir: false,
-  plugins: mode === 'single' ? [viteSingleFile()] : [],
+  // vue() compiles the .vue panels (system 25). viteSingleFile runs at
+  // enforce: 'post', so it still inlines everything after Vue's transform and
+  // the plugin order here does not matter.
+  plugins: [vue(), ...(mode === 'single' ? [viteSingleFile()] : [])],
   // The game's page only: other pages in the project (one-shots in prototypes/)
   // are not scanned for packages.
   optimizeDeps: { entries: ['index.html'] },

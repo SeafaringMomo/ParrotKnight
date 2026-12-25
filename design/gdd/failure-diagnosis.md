@@ -775,7 +775,7 @@ Boss 墙中 `hp = 0` 表示 `endurance`（不可击杀），由 `axis` 分流，
 | `combat-resolution.md` | E6 | `permastunned` 是数据错误 ← E4 |
 | `attributes-and-derived-stats.md` | F1 / F3 / F4 | `playerDamage`、`effArmor`/`DR‰`/`hitTaken`、`maxHp` ← F1 |
 | `attributes-and-derived-stats.md` | 289 | `Σflat` 已折入加点 ← R10 / F1 |
-| `attribute-points-and-respec.md` | `POINT_VALUE = 2` | 加点值（仅校验用） ← F1 |
+| `attribute-points-and-respec.md` | `POINT_VALUE = 1` | 加点值（仅诊断展示用；已折进 `block.flat`） ← F1 |
 | `companion-and-stances.md` | R2 / R3 / F1 | `STANCE_DEFS`、`enemyPenReduction` ← F1 / X1 |
 | `equipment-and-statblock.md` | 105 / 107 | `submittedBuild` 的冻结语义 ← R2 / R11b |
 | `floor-and-boss-definitions.md` | R6 / R7 | `axis` 与 `checks[]` 映射 ← R12 / F1 |
@@ -876,7 +876,7 @@ Boss 墙中 `hp = 0` 表示 `endurance`（不可击杀），由 `axis` 分流，
 
 | # | 断言 | 验证方式 |
 |---|---|---|
-| **AC35** | 注入 `block.POW 10 / points.POW 6` 的配装 → 抛 `DiagnosisMismatch`，错误对象带 `{leg, upstream, rederived}` | 注入 |
+| **AC35** | 注入一份 `block.flat.POW = 0` 的配装 → 抛 `DiagnosisMismatch`，错误对象带 `{leg, upstream, rederived}` | 注入 |
 | **AC36** | 重推导与上游差 1 → **仍抛**（容差 0） | 注入 |
 | **AC37** | `expect(() => diagnose(bad)).toThrow(DiagnosisMismatch)`，且未逃逸部分对象、未改 `GameState` | 断言 |
 | **AC38** | `BuildError` 由系统 15 抛出；本系统不捕获、不转换（测试在调用层，不经 `diagnose`） | 调用层测试 |

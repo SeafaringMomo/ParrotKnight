@@ -112,7 +112,7 @@ deriveAffixes(baseId, rarity, ilvl, affixSeed, spec?) -> { POW?, SPD?, RES?, VIT
 **`spec` 不进入哈希**：它是叠加层，不参与决定「掷出什么」，只覆盖结果。
 同样输入永远同样输出。不读时钟、不读全局 RNG 游标、不读玩家状态。**这是可复现的前提**：没有它，存档往返后玩家会看到不同的装备。
 
-> **PEN 返回的是整数千分比，不是浮点。** `PEN_permille = min(900, points_to_PEN × 80)`；调用方除以 1000 得到 0.0–0.90。这与系统 5 的 `PCT_STORAGE_SCALE=1000` 契约一致，且避免浮点求和在多件装备相加时破坏逐位一致的重放（C-3）。R10 也要求百分比以整数千分比存储。
+> **PEN 返回的是整数千分比，不是浮点，且调用方不展开它。** `PEN_permille = min(900, points_to_PEN × 80)`；**接收方（系统 5/6/8）全程按千分比运算，不除以 1000**（N-1 统一单位：系统 4 的 `incomingPEN` 与系统 6 的 `PEN` 都是 0–900 整数）。这与系统 5 的 `PCT_STORAGE_SCALE=1000` 契约一致，且避免浮点求和在多件装备相加时破坏逐位一致的重放（C-3）。R10 也要求百分比以整数千分比存储。
 >
 > **纯度要求 `deriveAffixes` 内部构造一个一次性种子化 PRNG**，绝不调用系统 2 的有状态游标（`rngCursor`）。见 F4 规格。`affixSeed` 由系统 9 在生成时从计数器 RNG 取出并写入——那是**上游**的一次状态推进，不是本函数读取状态。
 
@@ -269,7 +269,7 @@ The penetration conversion formula is defined as:
 | `PEN_RATE` | int | 80（即 0.08） | data file（`pen_rate_permille`） | 每点预算换来的破甲千分比 |
 | `PEN_CAP` | int | 900（即 0.90） | constant（继承系统 5） | 破甲上限千分比 |
 | `PEN_permille` | int | 0–900 | calculated | 最终破甲（整数千分比，存储与相加都用它） |
-| `PEN` | rational | 0–0.90 | calculated（= `PEN_permille/1000`） | 仅在交给系统 5 公式时一次性展开 |
+| `PEN` | int | 0–900 | calculated（即 `PEN_permille`） | **整数千分比，不展开成浮点**（N-1 统一单位；系统 5 的公式按千分比算） |
 
 **Output Range:** 8%（1 点）到 **90%**（12 点封顶）；11 点为 88%，第 12 点只把 880‰ 抬到 900‰（**边际值仅为其余点的 25%，见下**）。PEN 点数上限按稀有度（R4）：史诗 ≤ 6，传奇 ≤ 12。
 
@@ -404,7 +404,19 @@ enumerateCompositions(B, k, cap):
 
 派生读取三样**非版本化**输入：物品表（`slot`/池）、`PEN_MAX_POINTS`/`K_WEIGHTS`、算法本身。任一改动会静默改写所有已存装备的形状——这正是 state-envelope 禁止的静默数据错。
 
-**裁决：算法版本存于信封层（`schemaVersion` 旁），不是 `bag` 片。** 理由：`equipped` 是**独立片**（state-envelope `equipped` 归系统 8），装备的同一件物品也可能同时出现在 `bag` 与 `equipped`；把版本塞进 `bag` 片保护不到已穿装备。版本必须在**比任何片都高的层**，让 `bag` 与 `equipped` 共读同一数字。
+**裁决（C-7 落地点确定，2026-12-25）：算法版本存于信封 `meta.affixAlgoVersion`，不是 `bag` 片。** 理由：装备的同一件物品可能同时出现在 `bag` 与 `equip` 片的 `equipped` 里；把版本塞进 `bag` 片保护不到已穿装备。版本必须在**比任何片都高的层**，让两片共读同一数字。
+
+**契约变更已登记（按系统 2 为 `tickHz` 立的 X3 先例）：**
+
+| 项 | 值 |
+|---|---|
+| 字段 | `meta.affixAlgoVersion: int`（≥ 1） |
+| 拥有者 | **系统 1**（信封 schema 与校验），本系统只生产该值 |
+| 写入者 | 系统 20（与 `savedAt`、`tickHz`、`seed` 同一处） |
+| 校验 | 阶段 1 拒非 ≥1 的整数为 `malformed-envelope`；`encode` 拒为 `invalid-meta` |
+| 状态 | ✅ **已落地**（`state-envelope-and-migrations.md` 的 `EnvelopeMeta` 已含它） |
+
+> **旧稿的两处错误，本次一并改正。** (a) 它说版本存于「`schemaVersion` 旁」但没有第五个顶层键的位置——`SaveFile` 恰四键，所以那个位置不存在；正确落点是已有的 `meta` 对象（N-2）。(b) 它称 `equipped` 是「独立片」，实际 `equipped` 是 `equip` 片的**字段**（信封 C-4 表，归系统 8）。两处都改了，理由（跨片共读）不变。
 
 **迁移只能是"重算 + 明确告知"，不能"大包内混版本"。** 由于 `deriveAffixes` 是纯函数（R2），它没有"旧算法"可调——一旦算法变，旧物品的形状定义就变了。两条不可兼得的路：(a) **快照**派生结果 = 把词条数组塞进存档，与 R1「词条不存」及字节预算冲突；(b) **静默重算** = 改变玩家已穿的属性而玩家不知情。选定：(b) 重算，**但迁移必须是一次性、显式的，并在回归摘要（系统 21）里告诉玩家"装备属性因规则更新重算"**——把"静默"变成"可见"。这与 state-envelope 的"失败不写"一致：迁移前先在内存里算出新旧形状，若玩家拒绝则整体放弃本次更新（回滚），绝不半写。
 

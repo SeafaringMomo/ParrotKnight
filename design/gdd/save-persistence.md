@@ -246,13 +246,18 @@ boot: if not session.absenceSettled: → 21 显示面板
 1. load()                    → SliceMap | salvaged | fresh | fail
 2. 计算 absent（R4）          → 推进 session、钳制 elapsed
 3. 若 absent > ABSENCE_THRESHOLD_SEC:
-     18.simulate(state, elapsedFor18)  → AbsenceOutcome
+     18.simulate(state, elapsedFor18, tuning)
+        → { state' : SliceMap, outcome : AbsenceOutcome, diagnoses : Diagnosis[] }
+     state ← state'                      ← 返回的新状态必须被接住
 4. 若 absenceSettled 为假:
-     21.present(outcome, queue, diag)
-5. → 世界层
+     21.present(outcome, queue)          ← 两参；诊断标量在 outcome.failedAxes 里
+     → SummaryView（交给 25 渲染）
+5. → 世界层（用第 3 步的 state'）
 ```
 
 **第 2 步必须在第 1 步之后、第 3 步之前**：`absent` 需要 `lastSeenAt`（从存档读），而 18 需要钳制后的 `absent`。
+
+> **N-6：旧稿的三行调用全是错的，已修正（2026-12-24）。** (a) `18.simulate(state, elapsedFor18)` 只有两参，而 18 的签名是三参 `simulate(state, elapsedSeconds, tuning)`（`offline-simulation.md:81`）。(b) `21.present(outcome, queue, diag)` 有三个参数，而 21 **明文删掉了第三个**（`return-summary-panel.md:102`：「签名里没有第三个 `diag` 参数」），诊断标量就在 `outcome.failedAxes` 里。(c) 旧稿**丢掉了 `simulate` 返回的 `state'`** —— 三步算完一整个缺席却把结果扔了，世界层会用读档时的旧状态。三处任一单独存在，启动路径就不可实现。
 
 **第 3 步的条件是 `absent > ABSENCE_THRESHOLD_SEC`**——与 R4 换会话的条件**必须是同一个数**。若两个数不同，会出现「换了会话但没跑离线」（物品按 `carriedOver` 拆，时间却没推进），或反过来。
 

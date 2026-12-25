@@ -609,7 +609,7 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 |---|---|---|---|---|---|
 | **X1** | `systems-index.md` 第 219 行（契约 C-1） | `resolveBoss(build, bossDef, rng) → outcome` | `resolveBoss(build, bossDef) → outcome` | 签名里留一个永远不能用的参数，等于靠约定而非类型系统强制 C-1。改为不出现后，"墙与随机无关"由编译器保证（本系统 R6） | 待批 |
 | **X2** | `game-concept.md` 第 380 行 | 「`rngCursor`，**每次抽样推进**」 | 「`rngCursor`，**每次事件推进**」 | 「每次抽样推进」会让一次多抽/少抽/重试全体错位。实测同一装备的 `affixSeed` 从 `2266099036` 变成 `1508321999`（本系统 R2） | 待批 |
-| **X3** | `systems-index.md` 第 37 行 + `state-envelope-and-migrations.md` `meta` 规格 | 推进链已存在；`meta` 为 `{savedAt, gameBuild}` | 推进链**不改**；`meta` 增加 `tickHz: int` | 服务端自定推进粒度（2026-12-01 裁决），但重放必须能验证频率一致。`tickHz` 属执行环境描述，不属 `rng` 片（本系统 E2） | 待批 |
+| **X3** | `systems-index.md` 第 37 行 + `state-envelope-and-migrations.md` `meta` 规格 | **✅ 已落地（2026-12-25，N-2）**：信封 `meta` 已从 `{savedAt, gameBuild}` 扩到五字段，含 `tickHz` 与 `seed` | 推进链**不改**；`meta` 现有 `tickHz: int` 与 `seed: uint32` | 服务端自定推进粒度（2026-12-01 裁决），但重放必须能验证频率一致。`tickHz` 属执行环境描述，不属 `rng` 片（本系统 E2） | ✅ 已闭合 |
 
 > **X2 的措辞要小心**：不能只说「改成事件推进」就完事——概念文档同一段还写着「seeded from `hash(baseSeed, cursor)`」，那是**两输入**哈希，而本系统是**四输入** `hash(seed, domain, subject, index)`。所以 X2 实际是两处：`rngCursor` 的语义 + 哈希签名。**建议整段重写而不是替换短语**，否则改完仍然自相矛盾。
 
@@ -621,7 +621,7 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 | `systems-index.md` | 第 253 行 | C-4 表：`rng` 片 → 字段 `cursor` | R2：本系统是 `rng` 片的唯一写者 |
 | `state-envelope-and-migrations.md` | §R4 + C-4 表 | `SLICE_KEYS` 闭集；`rng` 片只有 `cursor` | R3 的域号闭集与它同构；本系统据此确定片内容只有 `cursor` |
 | `state-envelope-and-migrations.md` | C-5 | 三条往返断言，其中 `toStrictEqual` 区分 `-0` | E6：`-0` 必须在 `parse` 归一，否则断言失败 |
-| `state-envelope-and-migrations.md` | C-5 / `meta` | `meta = {savedAt, gameBuild}` | X3：需增加 `tickHz` |
+| `state-envelope-and-migrations.md` | C-5 / `meta` | **✅ 已闭合**：`meta = {savedAt, gameBuild, tickHz, seed, affixAlgoVersion}` | X3 已落地 |
 | `item-and-affix-model.md` | 第 93、298 行 | `deriveAffixes` 内部构造一次性种子 PRNG，绝不读 `rngCursor` | R5：`makeRng` 保留为并列兵种，不是待删的旧接口 |
 | `item-and-affix-model.md` | 第 147 行 | `affixSeed` 必须是 uint32，且 `makeRng` 必须原样接受 `0xFFFFFFFF` | F1a / R5：`makeRng` 的 `seed \| 0` 接受任意 uint32，与 `hash32` 的 uint32 域一致 |
 | `item-and-affix-model.md` | 第 481 行 | 「`2 counter-rng` · 硬（由 9 代持）」 | Dependencies：双向一致已确认 |
@@ -762,7 +762,7 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 | # | 问题 | 谁回答 | 何时 | 阻塞什么 |
 |---|---|---|---|---|
 | **OQ1** | **X1/X2/X3 三处契约改动是否批准？** 尤其 X2 需要整段重写概念第 380 行（不只是替换短语——同一段还写着两输入哈希 `hash(baseSeed, cursor)`，与本系统的四输入不相容） | 用户 | Phase 5 | 概念文档与索引现在与本文档**互相矛盾**。AC51 无法验证 |
-| **OQ2** | **`seed` 从哪来、存在哪层？** 本文档假设它在信封 `meta` 或存档顶层，但信封的 `meta` 现为 `{savedAt, gameBuild}`。这个字段属于谁？ | 系统 1 / 20 | 系统 20 设计时 | F1 的 `seed` 来源；E5 的复现能力 |
+| **OQ2** | ~~`seed` 存哪层~~ **✅ 已闭合 2026-12-25（N-2）：`meta.seed`，归系统 1 拥有 schema、系统 2 生产、系统 20 写入。** | — | ✅ 已闭合 | F1 的 `seed` 来源；E5 的复现能力 |
 | **OQ3** | **域表将来如何扩展？** 现在 4 个域覆盖 MVP 的 6 个下游。Alpha 增加系统 27–32 时，是继续加域号（升片 version），还是改为「调用方自带域号但需注册」？ | 用户 | Alpha 设计期 | 不是 MVP 阻塞项 |
 | **OQ4** | **服务端是否与客户端共用同一份 `rules.ts`？** 2026-12-01 裁决为「只设计服务端」，但同时批准「开发态允许浏览器当执行器」。这意味着**同一份代码在两处跑**，而 AC48 断言它们逐字节相同。服务端用的是 Node 还是别的运行时？ | technical-director | `/create-architecture` | AC48 的验证环境 |
 | **OQ5** | **`tickHz` 取什么值？** 本文档只要求「存档记录它并在重放时比对」，没有规定数值。候选：1（规则按整数秒）、10、60 | technical-director | `/create-architecture` | E2 的 `stored` 值；离线性能预算（概念第 376 行的实测表显示 1 Hz 在手机上无压力，60 Hz 在 7 天缺席时卡 14–125 秒） |

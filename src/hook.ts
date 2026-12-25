@@ -26,6 +26,8 @@ export interface GameHook {
   step(n?: number, draw?: boolean): void;
   /** The core loop's log: the loop() steps (act, result, reward). A check empties it after each step. */
   readonly events?: unknown[];
+  /** True while a DOM panel owns the keyboard (system 25, R10's uiCapture). Writable: the panel layer, and a check driving it, set it. */
+  uiCapture: boolean;
 }
 
 /** A clock in seconds. */

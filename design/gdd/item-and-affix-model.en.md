@@ -263,7 +263,7 @@ The penetration conversion formula is defined as:
 | `PEN_RATE` | int | 80 (i.e. 0.08) | data file (`pen_rate_permille`) | PEN permille per budget point |
 | `PEN_CAP` | int | 900 (i.e. 0.90) | constant (inherited from 5) | PEN permille cap |
 | `PEN_permille` | int | 0–900 | calculated | final PEN (integer permille; store and sum with this) |
-| `PEN` | rational | 0–0.90 | calculated (= `PEN_permille/1000`) | expanded to a float only when passing to system 5's formula |
+| `PEN` | int | 0–900 | calculated (i.e. `PEN_permille`) | integer permille, never expanded to float (N-1 unifies the unit; system 5's formula works in permille) |
 
 **Output Range:** 8% (1 point) to **90%** (12 points, capped); 11 points is 88%, and the 12th point only lifts 880‰ to 900‰ (**marginal value only 25% of the rest, see below**). PEN point cap per rarity (R4): epic ≤ 6, legendary ≤ 12.
 
@@ -398,7 +398,19 @@ enumerateCompositions(B, k, cap):
 
 Derivation reads three **unversioned** inputs: the item table (`slot`/pools), `PEN_MAX_POINTS`/`K_WEIGHTS`, and the algorithm itself. Changing any silently rewrites every stored item's shape on load — exactly the silent data error the state-envelope bans.
 
-**Ruling: the algorithm version lives at the envelope level (beside `schemaVersion`), not in the `bag` slice.** Reason: `equipped` is a **separate slice** (state-envelope: `equipped` belongs to system 8), and the same item can be in both `bag` and `equipped`; a version inside the `bag` slice cannot protect equipped items. The version must sit **above every slice** so `bag` and `equipped` read the same number.
+**Ruling (C-7's landing site settled, 2026-12-25): the algorithm version lives at `meta.affixAlgoVersion` in the envelope, not in the `bag` slice.** Reason: the same item can appear in `bag` and in the `equip` slice's `equipped` at once; a version inside the `bag` slice cannot protect equipped items. The version must sit **above every slice** so both slices read the same number.
+
+**Contract change registered (following the X3 precedent system 2 set for `tickHz`):**
+
+| Item | Value |
+|---|---|
+| Field | `meta.affixAlgoVersion: int` (≥ 1) |
+| Owner | **system 1** (envelope schema and validation); this system only produces the value |
+| Writer | system 20 (the same place as `savedAt`, `tickHz`, `seed`) |
+| Validation | stage 1 rejects a non-≥1 integer as `malformed-envelope`; `encode` rejects it as `invalid-meta` |
+| Status | ✅ **landed** (`state-envelope-and-migrations.md`'s `EnvelopeMeta` already carries it) |
+
+> **The old draft's two errors, both fixed here.** (a) It said the version lived "beside `schemaVersion`", but there is no fifth top-level key for it — `SaveFile` has exactly four keys, so that location does not exist; the right home is the existing `meta` object (N-2). (b) It called `equipped` a "separate slice", but `equipped` is a **field** of the `equip` slice (envelope C-4 table, owned by system 8). Both are corrected; the reasoning (one number read across slices) is unchanged.
 
 **Migration can only be "recompute + tell the player", never "mixed versions inside the bag".** Since `deriveAffixes` is pure (R2), it has no "old algorithm" to call — once the algorithm changes, the old items' shape definition changes. Two paths cannot both be taken: (a) **snapshot** derived results = breaks the four-field shape (R1) and the byte budget; (b) **silent recompute** = changes stats of gear the player is wearing without their knowledge. Chosen: (b) recompute, **but the migration must be one-shot, explicit, and tell the player in the return summary (system 21) that "gear stats were recomputed by a rules update"** — turning "silent" into "visible". This is consistent with state-envelope's "fail without writing": compute old and new shapes in memory first; if the player rejects, abandon the whole update (roll back), never half-write.
 

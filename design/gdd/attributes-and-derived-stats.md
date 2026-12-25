@@ -64,22 +64,22 @@
 > 三条防御通道互不塌缩：存活时间 `= 生命×10 / (怪物攻击 × (1 − 减伤(护甲)))`——生命是分子（线性），护甲是分母（非线性递减），二者不可互换（见 Formulas F3 的验证）。
 
 **R2 — 力的唯一职责是每击伤害基底。**
-`POW` 决定 `POW − 敌人护甲 × (1 − PEN)`。**没有任何其他属性进入这条式子。** 特别是：`SPD` 不出现在伤害里，`VIT`/`RES`/`HP` 不提供任何攻击加成。
+`POW` 决定 `POW − 敌人护甲 × (1000 − PEN)/1000`。**没有任何其他属性进入这条式子。** 特别是：`SPD` 不出现在伤害里，`VIT`/`RES`/`HP` 不提供任何攻击加成。
 
 **R3 — 速的唯一职责是攻击间隔。**
 `SPD` 决定 `atkPeriodMs`。它**不进伤害式子**。这意味着同一场战斗里，力改变"每刀多痛"，速改变"多久一刀"，两者独立。
 
 **R4 — 伤害 = max(1, POW − 有效护甲)。**
 ```
-effArmor = floor(enemyArmor × (1 − clamp(PEN, 0, 0.90)))
+effArmor = floor(enemyArmor × (1000 − clamp(PEN, 0, 900)) / 1000)
 damage   = max(1, POW − effArmor)
 ```
-地板 1 保证任何攻击至少造成 1 点伤害——**没有"完全免疫"**。这是 Pillar 1「不死，只退」在战斗数学上的落地：再厚的甲也会被磨死，只是很慢。`floor` 让 `effArmor` 与 `damage` 恒为整数（R9），`PEN` 的 `[0, 0.90]` 钳制是 AC5 的防线。
+地板 1 保证任何攻击至少造成 1 点伤害——**没有"完全免疫"**。这是 Pillar 1「不死，只退」在战斗数学上的落地：再厚的甲也会被磨死，只是很慢。`floor` 让 `effArmor` 与 `damage` 恒为整数（R9），`PEN` 的 `[0, 900]` 千分比钳制是 AC5 的防线。
 
 **R5 — 体提供护甲，护甲给渐近减伤，永不到达 100%。**
 ```
 armor  = VIT × ARMOR_PER_VIT            (默认 ARMOR_PER_VIT = 1)
-effArmor = max(0, armor × (1 − incomingPEN))
+effArmor = max(0, floor(armor × (1000 − incomingPEN) / 1000))
 DR     = min(ARMOR_CAP, effArmor / (effArmor + ARMOR_K))   (默认 K=50, CAP=0.75)
 ```
 
@@ -87,7 +87,7 @@ DR     = min(ARMOR_CAP, effArmor / (effArmor + ARMOR_K))   (默认 K=50, CAP=0.7
 
 > **为什么不用「受伤 = 怪物攻击 − 护甲」的纯减法。** 纯减法在 `护甲 ≥ 怪物攻击` 时受伤归零 = **完全免疫**，与 Pillar 1 直接冲突；且同一个护甲值对弱怪是神（50% 减伤）、对强怪是废（1.7%），价值随敌人波动 8 倍。递减百分比 + 封顶让护甲对任何敌人都有效、都永不到顶，同时保留了「护甲越高收益越小」的自然成长曲线。
 
-**`incomingPEN`（来袭破甲）是本改版新增的敌人字段。** 它让「Boss 的破甲穿透了你的防御」从空话变成真机制：Boss 破甲 75% 让护甲 100 只剩 25 有效，减伤从 67% 掉到 33%。**该字段由系统 4（楼层定义）提供**，见 §Dependencies。
+**`incomingPEN`（来袭破甲）是本改版新增的敌人字段。** 它让「Boss 的破甲穿透了你的防御」从空话变成真机制：Boss 破甲 750‰ 让护甲 100 只剩 25 有效，减伤从 67% 掉到 33%。**单位是整数千分比 `0–900`**（与系统 4 的 `EnemyRow` 同单位，N-1）。**该字段由系统 4（楼层定义）提供**，见 §Dependencies。
 
 **R6 — 生命的职责是最大生命。**
 ```
@@ -97,18 +97,18 @@ maxHp = HP × HP_PER_POINT              (默认 HP_PER_POINT = 10)
 
 **R7 — 百分比词条加算叠加。**
 ```
-total = (base + Σflat) × (1 + Σpct)
+total = flat × (1 + pct/1000)
 ```
-其中 `Σpct` 是所有百分比词条之和，**不相乘**。10 条 +5% = +50%，第 11 条仍然只 +5%。这是 Pillar 4 不被"稀有度跑步机"吞掉的数学前提。
+其中 `pct` 是所有百分比词条之和（千分比），**不相乘**，且 `flat` **已含 base + 装备 + 加点**（C-2）。10 条 +5% = +50%，第 11 条仍然只 +5%。这是 Pillar 4 不被"稀有度跑步机"吞掉的数学前提。
 
 **R8 — 加算在派生之前。**
-`Σflat` 与 `Σpct` 先合并成最终原始属性，**再**进入 R2/R3/R5/R6/R11 的派生。也就是说 `POW` 是一个已经算好的整数，派生只读它。这保证"总属性"是唯一可以直接比较的东西。
+`flat` 与 `pct` 先合并成最终属性，**再**进入 R2/R3/R5/R6/R11 的派生。也就是说 `POW` 是一个已经算好的整数，派生只读它。这保证"总属性"是唯一可以直接比较的东西。
 
 **R9 — 全整数运算，唯一浮点是展示层。**
-`maxHp`、`atkPeriodMs`、`POW`、`armor`、`HP` 全部整数。`DR`、`减控` 是分数——**在内部以有理数（分子/分母）或定点整数保存**，只在 UI 上格式化成百分比。`effArmor = armor × (1 − incomingPEN)` 会产生小数（如 armor 3、PEN 8% → 2.76），**必须在进入 `DR` 前一次性 `floor` 成整数**（与 F5 的"floor 只做一次"规则同构），否则 R9 的整数承诺不成立、且 C-5 的往返逐位一致无法保证。理由：C-3 要求离线重放逐位一致，浮点累积会让 8 小时离线与 8 小时在线结果不同。
+`maxHp`、`atkPeriodMs`、`POW`、`armor`、`HP` 全部整数。`DR`、`减控` 是分数——**在内部以有理数（分子/分母）或定点整数保存**，只在 UI 上格式化成百分比。`effArmor = armor × (1000 − incomingPEN) / 1000` 会产生小数（如 armor 3、PEN 80‰ → 2.76），**必须在进入 `DR` 前一次性 `floor` 成整数**（与 F5 的"floor 只做一次"规则同构），否则 R9 的整数承诺不成立、且 C-5 的往返逐位一致无法保证。理由：C-3 要求离线重放逐位一致，浮点累积会让 8 小时离线与 8 小时在线结果不同。
 
 **R10 — 本系统不读任何外部状态。**
-纯函数：入参是五个整数（+ 敌人护甲、来袭护甲对应破甲），出参是派生值。无 RNG、无时钟、无装备数组、无 DOM。系统 8 负责把装备合成这五个整数；系统 4 负责提供敌人护甲与来袭破甲、以及控制敌人的定义（决定 `RES` 是否有可减的控制）；系统 3 负责决定破甲词条何时出现。
+纯函数：入参是五个整数（+ 敌人护甲、来袭护甲对应破甲），出参是派生值。无 RNG、无时钟、无装备数组、无 DOM。系统 8 的 `compose` 负责把 base、装备、加点合成这五个整数（C-2）；系统 4 负责提供敌人护甲与来袭破甲、以及控制敌人的定义（决定 `RES` 是否有可减的控制）；系统 3 负责决定破甲词条何时出现。
 
 **R11 — 韧缩短被控制时间，永不完全免控。**
 ```
@@ -162,9 +162,9 @@ stunMs_effective = ceil(stunMs_base × (1 − ccReduction))    ← 或等价的�
 
 The per-hit damage formula is defined as:
 
-`damage = max(1, POW − floor(enemyArmor × (1 − clamp(PEN, 0, PEN_CAP))))`
+`damage = max(1, POW − floor(enemyArmor × (1000 − clamp(PEN, 0, PEN_CAP)) / 1000))`
 
-其中 `PEN_CAP = 0.90`（见 §Tuning Knobs）。`PEN` 先钳到 `[0, 0.90]` 再参与运算——这条钳制是 AC5 的核心（未钳时 `PEN=1.0` 与 `PEN=2.0` 会给出不同结果）。`floor` 只作用在 `enemyArmor × (1 − PEN)` 上，保证 `damage` 恒为整数（R9 / C-3）。
+其中 `PEN_CAP = 900`（千分比，见 §Tuning Knobs）。`PEN` 先钳到 `[0, 900]` 再参与运算——这条钳制是 AC5 的核心（未钳时 `PEN=1000` 与 `PEN=2000` 会给出不同结果）。`floor` 只作用在 `enemyArmor × (1000−PEN) / 1000` 上，保证 `damage` 恒为整数（R9 / C-3）。
 
 **Variables:**
 
@@ -172,12 +172,12 @@ The per-hit damage formula is defined as:
 |----------|------|-------|--------|-------------|
 | `POW` | int | 1–200 | calculated（基础 + 加点 + 装备，见 F5） | 玩家当前力值 |
 | `enemyArmor` | int | 0–60 | data file（`FloorDefinition` 的怪行） | 该敌人的护甲值 |
-| `PEN` | rational | 0.00–0.90 | calculated（装备破甲词条之和，加算） | 破甲百分比 |
+| `PEN` | int | 0–900 | calculated（装备破甲词条之和，加算，千分比） | 破甲千分比 |
 | `damage` | int | 1–200 | calculated | 每击造成的伤害 |
 
-**Output Range:** 1 到 `POW`。`PEN=0` 且 `enemyArmor=0` 时取上界；`POW ≤ enemyArmor×(1−PEN)` 时取下界 1。
+**Output Range:** 1 到 `POW`。`PEN=0` 且 `enemyArmor=0` 时取上界；`POW ≤ enemyArmor×(1000−PEN)/1000` 时取下界 1。
 
-**Example:** `POW 12`、`enemyArmor 4`、`PEN 0` → `max(1, 12 − floor(4)) = 8`。同一目标换上 `PEN 50%` 的装备 → `max(1, 12 − floor(4×0.5)) = max(1, 12 − 2) = 10`，**伤害 +25%**。
+**Example:** `POW 12`、`enemyArmor 4`、`PEN 0` → `max(1, 12 − floor(4)) = 8`。同一目标换上 `PEN 500‰` 的装备 → `max(1, 12 − floor(4×500/1000)) = max(1, 12 − 2) = 10`，**伤害 +25%**。
 
 > **为什么破甲用「护甲 ×(1−PEN)」而不是「伤害 ×(1+PEN)」。** 后者会让破甲对**无甲目标**也有效，于是它是一个无条件的乘数——那是"更大的数字"，不是形状。前者在 `enemyArmor=0` 时**精确地零收益**（实测：护甲 0 时破甲 0% 与 90% 的 TTK 完全相同）。这条性质是破甲作为 Pillar 4 情境性词条成立的全部依据。
 
@@ -221,7 +221,7 @@ The damage reduction formula is defined as:
 
 ```
 armor    = VIT × ARMOR_PER_VIT                 (默认 1)
-effArmor = max(0, floor(armor × (1 − incomingPEN)))
+effArmor = max(0, floor(armor × (1000 − incomingPEN) / 1000))
 DR       = min(ARMOR_CAP, effArmor / (effArmor + ARMOR_K))   (默认 K=50, CAP=0.75)
 ```
 
@@ -232,7 +232,7 @@ DR       = min(ARMOR_CAP, effArmor / (effArmor + ARMOR_K))   (默认 K=50, CAP=0
 | `VIT` | int | 1–200 | calculated（见 F5） | 玩家当前体值 |
 | `ARMOR_PER_VIT` | int | 1 | constant | 每点体提供的护甲 |
 | `armor` | int | 1–200 | calculated | 玩家护甲值 |
-| `incomingPEN` | rational | 0.00–0.90 | data file（系统 4 的怪行） | 敌方破甲百分比 |
+| `incomingPEN` | int | 0–900 | data file（系统 4 的怪行） | 敌方破甲千分比 |
 | `effArmor` | int | 0–200 | calculated | 破甲后的有效护甲（**先 floor，保证整数**，见 R9） |
 | `ARMOR_K` | int | 50 | constant | 递减曲线的半衰常数 |
 | `ARMOR_CAP` | rational | 0.75 | constant | 减伤硬封顶 |
@@ -240,7 +240,7 @@ DR       = min(ARMOR_CAP, effArmor / (effArmor + ARMOR_K))   (默认 K=50, CAP=0
 
 **Output Range:** `[0, 0.75]`。`effArmor=0` → 0%；`effArmor=50` → 50%；`effArmor=150` → 75%（封顶）。**数学上永不到达 100%**，所以不存在"护甲堆到等于怪物攻击就无敌"的退化解。
 
-**Example:** `VIT 10` → `armor 10`；`incomingPEN 0` → `effArmor 10` → `DR = 10/60 = 16.7%`。同一玩家遇破甲 50% 的 Boss → `effArmor 5` → `DR = 5/55 = 9.1%`。
+**Example:** `VIT 10` → `armor 10`；`incomingPEN 0` → `effArmor 10` → `DR = 10/60 = 16.7%`。同一玩家遇破甲 500‰ 的 Boss → `effArmor 5` → `DR = 5/55 = 9.1%`。
 
 **由此得到的有效生命：**
 
@@ -279,20 +279,25 @@ The vitals formula is defined as:
 
 The attribute composition formula is defined as:
 
-`attr = max(1, floor((base + Σflat) × (1 + Σpct)))`
+`attr = clamp(1, floor(flat × (1 + pct/1000)), 200)`
+
+**F5 不再加 `base`、不再加加点 —— 那些已经在 `flat` 里了。**
+
+> **C-2 改写了这条公式（2026-12-25）。** 旧式是 `max(1, floor((base + Σflat) × (1 + Σpct)))`，它要求调用方手里同时有 `base`、装备词条与加点。**没有任何函数同时拿到三者**，所以墙（15）与地面战（6）各读一套向量，Pillar 5 作废。现在系统 8 的 `compose(equipped, points, deriveAffixes)` 是唯一折点，`flat` **就是最终五属性**；F5 只负责百分比乘算与钳制。
 
 **Variables:**
 
 | Variable | Type | Range | Source | Description |
 |----------|------|-------|--------|-------------|
-| `base` | int | 8–30 | data file（初始属性表） | 该属性的基础值 |
-| `Σflat` | int | 0–200 | calculated（升级点 + 装备平加词条） | 所有平加之和（**≥ 0**：本作不做负词条，见 §Edge Cases） |
-| `Σpct` | rational | 0–3.0 | calculated（装备百分比词条之和，**加算**） | 所有百分比之和（**≥ 0**：百分比词条 Alpha 才引入，见 §Edge Cases） |
+| `flat` | int | 1–200 | 系统 8 的 `compose`（**已含 base + 装备 + 加点**） | 该属性的平加总和，已是最终值的前百分比的形态 |
+| `pct` | int | 0–3000 | calculated（装备百分比词条之和，**加算**，千分比） | 百分比之和（**≥ 0**：百分比词条 Alpha 才引入，见 §Edge Cases）；MVP 恒 0 |
 | `attr` | int | 1–200 | calculated | 最终属性值，进入 F1–F4/F7 |
 
-**Output Range:** 1 到约 200（在 MVP 数值范围内）。`max(1, ...)` 保证属性永不为 0 或负（否则 F2 除零、F3 的 `VIT+` 派生无意义）。**实现必须再加一道上钳 `min(200, ...)`**——`max(1, floor((base+Σflat)×(1+Σpct)))` 本身没有上界（理论最大 `(30+200)×4=920`），钳到 200 才能守住 R9 与 F1/F2 声明的 1–200。MVP 内 `Σpct=0`，实际上界为 `30+200=230`，仍略超 200，所以上钳是必要的而非装饰。
+**Output Range:** 1 到 200。`clamp(1, …, 200)` 两端都是必要的：下钳保证属性永不为 0 或负（否则 F2 除零、F3 的 `VIT+` 派生无意义），上钳守住 R9 与 F1/F2 声明的 1–200（理论最大值在 Alpha 的 `pct` 下会超）。MVP 内 `pct = 0`，所以 `attr = flat` —— F5 在 MVP 里是恒等函数。
 
-**Example:** 基础力 `12`、装备 `+3 力`、10 条 `+5% 力` → `floor((12+3) × (1+0.50)) = floor(22.5) = 22`。
+**Example:** `flat = 15`（base 12 + 装备 3）、`pct = 500`（千分比 = +50%）→ `floor(15 × 1.5) = 22`。
+
+> **谁是 `flat` 的产出者。** 系统 8 的 `compose`（本系统**不**调它，只接收它的输出）。`base` 表（`BASE_ATTRS`）仍归本系统拥有并被系统 8 读取 —— 见 §Dependencies 对系统 8 的反向义务。
 
 > **加算 vs 乘算：同一组词条的差距。** 上例加算得 22。若乘算（`1.05^10`）则得 `floor(15 × 1.629) = 24`。差距随词条数指数拉开：20 条 +5% 时加算 `15×2.0=30`、乘算 `15×2.65=39`。**乘算会让"多穿词条"本身成为强度来源**，稀有度越高的装备自动越强——那正是 Pillar 4 拒绝的"统一更大"。
 
@@ -371,15 +376,15 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 ## Edge Cases
 
 **属性值为 0 或负**
-- **如果 `Σflat` 把某属性压到 0 以下**：本作**不做负词条**（`Σflat ≥ 0`、`Σpct ≥ 0`，见 F5 变量表与系统 3 的契约），所以正常数据不会出现负属性。`attr = max(1, ...)` 是**第二道防线**：即使数据错误也不会让 `SPD=0`（除零）或 `HP=0`（无血）。属性永不为 0。
+- **如果 `flat` 把某属性压到 0 以下**：本作**不做负词条**（`flat ≥ 1` 因含 base、`pct ≥ 0`，见 F5 变量表与系统 3 的契约），所以正常数据不会出现负属性。`clamp(1, …)` 是**第二道防线**：即使数据错误也不会让 `SPD=0`（除零）或 `HP=0`（无血）。属性永不为 0。
 - **如果数据意外给出负 `Σpct`**：`max(1,...)` 兜底；系统 3 必须保证百分比词条非负（Alpha 引入时）。
 
 **破甲越界（我方打怪）**
-- **如果 `PEN ≥ 1.0`**：`effArmor = enemyArmor × (1 − PEN) ≤ 0`，`damage = max(1, POW − 负数) = POW + |effArmor|`——**破甲变成增伤**。必须禁止：系统 3 的破甲词条加算上限锁定 **0.90**，且 `PEN` 在进入 F1 前钳到 `[0, 0.90]`。
+- **如果 `PEN ≥ 1000`**：`effArmor = enemyArmor × (1000 − PEN)/1000 ≤ 0`，`damage = max(1, POW − 负数) = POW + |effArmor|`——**破甲变成增伤**。必须禁止：系统 3 的破甲词条加算上限锁定 **900‰**，且 `PEN` 在进入 F1 前钳到 `[0, 900]`。
 - **如果 `PEN < 0`**：钳到 0——护甲不会被负破甲增强。
 
 **来袭破甲与护甲封顶（敌方打我）**
-- **如果 `incomingPEN ≥ 1.0`**：`effArmor = max(0, floor(armor × (1−incomingPEN)))` 钳到 0（`max(0, ...)`），减伤归 0——**破甲不会变负护甲**。系统 4 必须保证 `incomingPEN ∈ [0, 0.90]`。
+- **如果 `incomingPEN ≥ 1000`**：`effArmor = max(0, floor(armor × (1000−incomingPEN)/1000))` 钳到 0（`max(0, ...)`），减伤归 0——**破甲不会变负护甲**。系统 4 必须保证 `incomingPEN ∈ [0, 900]`。
 - **如果护甲极高**（如 `VIT 200` → 护甲 200）：`DR = 200/250 = 80%` → 被 `ARMOR_CAP 0.75` 封顶到 75%。**护甲再高也永不 100% 减伤**，没有无敌悬崖（Pillar 1）。超过封顶所需的护甲是纯浪费，UI 必须标明（见 §UI Requirements）。
 
 **护甲与伤害地板（我方打怪）**
@@ -407,24 +412,24 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 - **如果敌人使用了这五条属性**：**禁止**。敌人与 Boss 只有 `armor/hp/damage/period/incomingPEN/stun` 直接数值，不经过本系统。理由见 §Detailed Design 的消费约定表：Pillar 5 要求墙是构造性的，可调的属性会让"未改配装 5/5 必败"失效。
 
 **合成顺序**
-- **如果 `Σflat` 与 `Σpct` 同时存在**：必须先加后乘（R7），且 `floor` 只做一次（在最后）。中途取整会在多点投放下累积误差，让"10 件小词条"与"1 件大词条"不等价。
+- **如果 `flat` 与 `pct` 同时存在**：必须先加后乘（R7），且 `floor` 只做一次（在最后）。中途取整会在多点投放下累积误差，让"10 件小词条"与"1 件大词条"不等价。
 
 **存档往返**
 - **如果 `Σpct` 以浮点存储**：`structuredClone` 往返后可能出现 `0.30000000000000004`，导致 `floor` 结果不稳定（22 或 21）。**必须以整数千分比存储**（`+5%` 存 `50`，即千分之五十），在 F5 里做一次除法。这是 C-5 往返守门的直接要求。
-- **如果 `effArmor` 以浮点存储**：`armor × (1 − incomingPEN)` 会产生小数（如 3 × 0.92 = 2.76）。**必须在写入派生值前 `floor` 成整数**（R9），否则 `DR` 的分子是浮点、离线/在线对不上（C-3）。
+- **如果 `effArmor` 以浮点存储**：`armor × (1000 − incomingPEN) / 1000` 会产生小数（如 3 × 920/1000 = 2.76）。**必须在写入派生值前 `floor` 成整数**（R9），否则 `DR` 的分子是浮点、离线/在线对不上（C-3）。
 
 ## Dependencies
 
 **上游：无。** 本系统零依赖，是索引里五个零依赖系统之一（其余四个：1 状态信封、2 计数器 RNG、4 楼层定义、3 物品词条）。它的五个输入全部来自数据文件或本系统自己的常量，没有任何一个需要先读另一个系统的输出。
 
-> **零上游是刻意的，不是巧合。** 属性系统若依赖任何系统（例如"依赖装备才能算出属性"），它就无法在 Stage A 的纯规则原型里独立测试，也无法成为系统 6 的稳定地基。系统 8 负责把装备合成五个整数，**那是一个调用方，不是依赖**：本系统可以被调用 100 次、每次用不同的五个数字，它不知道也没必要知道这些数字从哪来。
+> **零上游是刻意的，不是巧合。** 属性系统若依赖任何系统（例如"依赖装备才能算出属性"），它就无法在 Stage A 的纯规则原型里独立测试，也无法成为系统 6 的稳定地基。**C-2 后系统 8 的 `compose` 是 `flat` 的产出者，而本系统仍只接收五个整数** —— 那是一个调用方，不是上游：本系统可以被调用 100 次、每次用不同的五个数字。**唯一的例外是 `BASE_ATTRS`**：系统 8 读它，所以它是本系统对外暴露的一个常量，不是一次调用。
 
 **下游（本系统 → 他们）：**
 
 | 系统 | 关系的硬/软 | 数据接口 |
 |---|---|---|
 | **6 combat-resolution** | **硬** — 没有派生值就没有战斗 | 入：`damage(POW, enemyArmor, PEN)`、`atkPeriodMs(SPD)`、`maxHp(HP)`、`DR(VIT, incomingPEN)`、`ccReduction(RES)` 与 `stunMs_eff(RES, stunMs_base)`。出：无（6 消费完就结束） |
-| **8 equipment-and-statblock** | **硬** — 8 必须产出本系统能吃的五个整数 | 出：`{POW, SPD, RES, VIT, HP}` 五个整数 + `PEN` 一个有理数。8 **不得**输出派生值 |
+| **8 equipment-and-statblock** | **硬** — 双向 | 出：`BASE_ATTRS`（`12/10/8/10/10`）与 `pct` 的千分比语义，供 8 的 `compose` 折入 `flat`（C-2）。入：8 产出的 `flat` **已是最终五属性**，F5 只做乘算与钳制。8 **不得**输出派生值 |
 | **15 boss-build-check** | **硬** — 墙的构造条件由派生值定义 | 入：玩家的一整套派生值 + Boss 的 `{armor, hp, damage, period, incomingPEN, stun, requiresAxis}` |
 | **17 failure-diagnosis** | 软 — 17 读 15 的 evidence，不直接读本系统 | 间接：17 的"失败的轴"必须能映射回五属性之一 |
 | **18 offline-simulation** | **硬** — C-3 要求它重放本系统 | 入：同样的纯函数，1 秒 tick。**18 不得自己实现属性数学** |
@@ -432,10 +437,10 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 
 **反向义务（本系统要求他们做的）：**
 
-- **系统 3（物品词条）必须保证**：破甲是百分比且加算上限 0.90；百分比词条加算不相乘；百分比以整数千分比存储；同一属性上不同时出现正负百分比词条；词条池包含五属性（含 `HP`）。
+- **系统 3（物品词条）必须保证**：破甲是整数千分比且加算上限 900；百分比词条加算不相乘；百分比以整数千分比存储；同一属性上不同时出现正负百分比词条；词条池包含五属性（含 `HP`）。
 - **系统 4（楼层定义）必须保证**：
   - 每层敌人的 `armor ≥ 0`，且护甲落在 §Tuning Knobs 的安全表内（否则最优解退化为"速归零"）。
-  - 提供 `incomingPEN ∈ [0, 0.90]`（打我方的破甲）——这是「Boss 破甲穿透防御」诊断成立的硬前提。
+  - 提供 `incomingPEN ∈ [0, 900]`（打我方的破甲，整数千分比）——这是「Boss 破甲穿透防御」诊断成立的硬前提。
   - **每个 band（至少 band 2–3）至少定义一个会眩晕的敌人**，并提供其 `stunMs_base`——这是韧（减控）不以死属性存在的硬前提。**缺失则韧在该 band 无意义。**
 - **系统 6（战斗结算）必须保证**：设置战斗时长上限，或让 Boss 有递增伤害。否则高防配装可能在低 DPS 下永不落败（见 §Edge Cases）。
 - **系统 14（随从）必须保证**：随从的属性独立计算，不继承玩家的 `Σpct`。
@@ -454,6 +459,8 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 
 每个值都是**初始值，待 Stage A 实测校准**，不是结论。标注 `data file` 的必须外置到配置，标注 `constant` 的是刻意例外（改动需要重跑本 GDD 的 F6 互不塌缩证明）。
 
+> **`BASE_*` 五项的暴露面在 C-2 后变了（2026-12-25）。** 它们原先只在本系统内部被 F5 加进去；现在**系统 8 的 `compose` 读取它们**并折入 `flat`。所以这五项是一份**对外常量表**（`BASE_ATTRS`），改任一个会同时改变地面战（6）与墙（15）的属性向量 —— 这是「只有一个组装点」的直接后果，比旧稿「两处各读一套」安全，但不是零成本。
+
 | 旋钮 | 当前值 | 来源 | 安全范围 | 调高的后果 | 调低的后果 |
 |---|---|---|---|---|---|
 | `BASE_POW` | 12 | data file | 8–16 | 开局偏攻，防御轴的相对价值下降 | 开局打不动有甲怪 |
@@ -470,7 +477,7 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 | `ATK_RATE_BASE` | 10000 | constant | 固定 | — | — |
 | `ATK_PERIOD_MIN` | 200 ms | data file | 150–400 | 速 上限更高，60 fps 下可能一帧多刀 | 速 太早到顶，后期收益归零 |
 | `ATK_PERIOD_MAX` | 2000 ms | data file | 1500–3000 | 极端低配装完全不可玩 | 低配装仍有节奏，速度下限失去保护意义 |
-| `PEN_CAP` | 0.90 | constant | 0.80–0.95 | 接近 1.0 时我方护甲穿透过强，系统 4 的护甲设计变成装饰 | 破甲在高甲场景不够力，退化到"只能堆力" |
+| `PEN_CAP` | 900 | constant | 800–950 | 接近 1.0 时我方护甲穿透过强，系统 4 的护甲设计变成装饰 | 破甲在高甲场景不够力，退化到"只能堆力" |
 | `PCT_STORAGE_SCALE` | 1000 | constant | 固定 | — | — |
 
 ### 旋钮之间的相互作用（改一个会让另一个失效）
@@ -580,8 +587,8 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 1. **GIVEN** `POW 12`、`enemyArmor 4`、`PEN 0`，**WHEN** 调用 `damage(...)`，**THEN** 返回 `8`。
 2. **GIVEN** `POW 12`、`enemyArmor 4`、`PEN 0.50`，**WHEN** 调用，**THEN** 返回 `10`（`effArmor = floor(4×0.5) = 2`）。
 3. **GIVEN** `POW 12`、`enemyArmor 20`、`PEN 0`，**WHEN** 调用，**THEN** 返回 `1`（地板），不是 0、不是负数。**AND** 连续调用两次结果相同（纯函数）。
-4. **GIVEN** `enemyArmor 0`，**WHEN** `PEN` 从 `0` 变到 `0.90`，**THEN** `damage` **完全不变**（破甲对无甲目标零收益）。破甲作为「形状」成立的关键断言。
-5. **GIVEN** `POW 12`、`enemyArmor 10`、`PEN` 分别取 `0.90 / 0.95 / 1.0 / 2.0`，**WHEN** 调用，**THEN** 四者返回**同一值**（PEN 被钳到 0.90），**且该值 ≤ POW**。
+4. **GIVEN** `enemyArmor 0`，**WHEN** `PEN` 从 `0` 变到 `900`，**THEN** `damage` **完全不变**（破甲对无甲目标零收益）。破甲作为「形状」成立的关键断言。
+5. **GIVEN** `POW 12`、`enemyArmor 10`、`PEN` 分别取 `900 / 950 / 1000 / 2000`，**WHEN** 调用，**THEN** 四者返回**同一值**（PEN 被钳到 900），**且该值 ≤ POW**。
    - **这一条必须能失败**：若实现漏了钳制，`PEN=1.0` 会返回 `POW`（12）而 `PEN=2.0` 返回 `POW+10`（22），两者不等，测试红。
    - 旧版写「`damage ≤ POW + 0.9×armor`」是**假阳性**（不钳制也满足），已废弃。
 
@@ -599,7 +606,7 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 12. **GIVEN** `VIT 10`、`armor 10`、`incomingPEN 0.50`，**WHEN** 调用，**THEN** `effArmor = floor(10×0.5) = 5`、`DR = 5/55 = 0.0909`（比无破甲时**更低**）。
 13. **GIVEN** `effArmor = 0`（如 `incomingPEN ≥ 1.0`），**WHEN** 调用，**THEN** `DR = 0`，且 `effArmor` **不为负**。
 14. **GIVEN** `VIT 150` 与 `VIT 200`，**WHEN** 分别调用，**THEN** 两者 `DR` 均为 `0.75`（封顶），**严格 < 1**——不存在无敌。
-15. **GIVEN** 任意 `armor ∈ [0,200]`、`incomingPEN ∈ [0,0.90]`，**WHEN** 调用，**THEN** `DR ∈ [0, 0.75]` 恒成立，且 `effArmor` 为整数。
+15. **GIVEN** 任意 `armor ∈ [0,200]`、`incomingPEN ∈ [0,900]`，**WHEN** 调用，**THEN** `DR ∈ [0, 0.75]` 恒成立，且 `effArmor` 为整数。
 
 ### 最大生命（F4）
 
@@ -615,11 +622,11 @@ stunMs_eff   = max( ceil(stunMs_base × (100 − CC_CAP_PCT) / 100),
 
 ### 属性合成（F5）
 
-21. **GIVEN** 基础 `12`、`Σflat = 3`、`Σpct = 0.50`，**WHEN** 调用，**THEN** 返回 `22`（`floor(22.5)`）。
-22. **GIVEN** 基础 `12`、`Σflat = 3`、`Σpct` 由 10 条 `+5%` 组成（加算 `0.50`），**WHEN** 调用，**THEN** 返回 `22`；**AND** 若误用乘算（`1.05^10`）会得 `24`，测试必须区分二者。
-23. **GIVEN** 基础 `12`、`Σflat = 0`、`Σpct = 0`，**WHEN** 调用，**THEN** 返回 `12`（无加成恒等）。**GIVEN** 原始值被压到 0 以下（数据错误），**THEN** 钳到 `1`。
+21. **GIVEN** `flat = 15`（base 12 + 装备 3）、`pct = 500`，**WHEN** 调用，**THEN** 返回 `22`（`floor(15 × 1.5)`）。
+22. **GIVEN** `flat = 15`、`pct = 500`（10 条 `+5%` 加算），**WHEN** 调用，**THEN** 返回 `22`；**AND** 若误用乘算（`1.05^10`）会得 `24`，测试必须区分二者。
+23. **GIVEN** `flat = 12`（base）、`pct = 0`，**WHEN** 调用，**THEN** 返回 `12`（无加成恒等）。**GIVEN** 原始值被压到 0 以下（数据错误），**THEN** 钳到 `1`。
 24. **GIVEN** `Σpct` 以整数千分比存储（`50` 表示 5%），**WHEN** 经过 `structuredClone` 往返后再合成，**THEN** 结果**逐位相同**。**AND** 累加器在往返前后都是整数（浮点 `0.05×10` 会得 `0.4999999...`，必须禁止）。
-25. **GIVEN** 理论极值 `base 30`、`Σflat 200`、`Σpct 3.0`，**WHEN** 调用，**THEN** 返回 `200`（上钳），**不是** `920`。上钳是本条的核心。
+25. **GIVEN** 理论极值 `flat = 100`、`pct = 3000`，**WHEN** 调用，**THEN** 返回 `200`（上钳），**不是** `400`。上钳是本条的核心。
 
 ### 五属性互不塌缩（F6 — 本系统的核心验收）
 

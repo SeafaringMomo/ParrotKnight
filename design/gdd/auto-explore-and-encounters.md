@@ -135,7 +135,19 @@ rooms = { count: 20, types: int[20] }   # types[i] ∈ {0 = room, 1 = corridor}
 stepFloor(input: FloorInput) -> FloorResult
 ```
 
-`FloorInput` 携带：当前层、`cursor`、玩家 `StatBlock`、随从姿态、已完成房间数。`FloorResult` 返回：新 `cursor`、各场 `CombatOutcome`、本层是否清掉、是否到达 Boss、耗时秒数。**没有 `Math.random`，没有 `Date.now`**——时钟由调用方（18 或在线循环）持有。
+`FloorInput` 携带：当前层、`cursor`、**已折好的 `player`**（即系统 8 `compose` 输出的 `block.flat` + `PEN_permille`）、`StanceModifiers`、已完成房间数。`FloorResult` 返回：新 `cursor`、各场 `CombatOutcome`、本层是否清掉、是否到达 Boss、耗时秒数。**没有 `Math.random`，没有 `Date.now`**——时钟由调用方（18 或在线循环）持有。
+
+```ts
+interface FloorInput {
+  floor: int;
+  cursor: uint32;
+  player: { POW, SPD, VIT, HP, RES, PEN: int };   // = block.flat 五项 + PEN_permille
+  stance: StanceModifiers;                        // 系统 14 的四个乘子
+  roomsDone: int;                                 // 0..20
+}
+```
+
+> **N-3/C-2：旧稿把这一项写成「玩家 `StatBlock`」，那是喂不进 `CombatInput` 的。** 系统 6 的 `CombatInput.player` 要五个整数 + `PEN` 在**顶层**，而 `StatBlock` 是 `{flat:{...}, PEN_permille}` —— 直接传会形状不符，掏字段传就绕过了本系统的类型。现在本系统明确接收**已折好的顶层五属性**（与 15 读的是同一份 `StatBlock` 的两个字段），并**把 `stance` 一并带进 `resolveFloorCombat`**（R2b 的 `companion.stance`）。本系统仍不做属性合成 —— 它只把系统 8 的输出摆到系统 6 要的形状上。
 
 ### States and Transitions
 

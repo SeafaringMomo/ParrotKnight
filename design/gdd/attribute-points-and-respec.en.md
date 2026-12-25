@@ -4,7 +4,7 @@
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-04
 > **Last Verified**: 2026-12-04
-> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-04** — Phase 5 run in-session. Pillar 4 is served by R4 (free, unlimited, total respec removes the irreversible-bet failure mode that concept line 182 names), Pillar 3 by R6 (allocation lands in `submittedBuild`, so it changes the next boss check), Pillar 6 by E5 (at `level_cap`, XP stops but judgement does not — respec still works). Anti-pillars hold: no auto-allocation, and no respec confirmation dialog, which would imply a cost that does not exist. **One concern, recorded as OQ1/X4**: `POINT_VALUE = 2` (user decision) drives band 2 to **172** total attribute points, past system 4's verified 141/151/161, and makes level a **45%** strength share against gear's **31%** — the axis inverts against Pillar 4. Implemented as decided; flagged for Stage A rather than silently softened.
+> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-04** — Phase 5 run in-session. Pillar 4 is served by R4 (free, unlimited, total respec removes the irreversible-bet failure mode that concept line 182 names), Pillar 3 by R6 (allocation lands in `submittedBuild`, so it changes the next boss check), Pillar 6 by E5 (at `level_cap`, XP stops but judgement does not — respec still works). Anti-pillars hold: no auto-allocation, and no respec confirmation dialog, which would imply a cost that does not exist. **One concern, recorded as OQ1/X4**: `POINT_VALUE = 2` (the user decision at the time) would have driven band 2 to **200** total attribute points, past system 4's verified 141/151/161, and made level a **39%** strength share against gear's **36%** — the axis inverts against Pillar 4. **Resolved 2026-12-25 by C-1: `POINT_VALUE = 1`, giving 141/151/161 exactly (50 base + 19/29/39 points + 72 gear), so the wall sweep needs no re-run and gear holds 51%/48%/45%.**
 > **Implements Pillar**: Pillar 4 "your build is the answer" — an allocation is a reversible choice, not a one-shot bet; Pillar 3 "getting stronger must change the outcome" — every point must land on an attribute that changes the result
 
 ## Summary
@@ -19,7 +19,7 @@ System 7 counts levels and grants points but **does not decide where they go**. 
 
 It has three duties, each filling a hole in someone else:
 
-1. **Spend.** Each point gives its attribute **+2** (user decision 2026-12-04). The allocation lives inside the `equip` slice — but that slice belongs to system 8, so this system **writes through `spendPoint` / `respec` interfaces, never directly to the slice** (the same pattern as system 7's `spendPoint`).
+1. **Spend.** Each point gives its attribute **+1** (C-1 ruling 2026-12-25). The allocation lives inside the `equip` slice — but that slice belongs to system 8, so this system **writes through `spendPoint` / `respec` interfaces, never directly to the slice** (the same pattern as system 7's `spendPoint`).
 2. **Refund.** Respec returns **all** spent points to `unspentPoints` for one reallocation. **It does not lower level, does not charge, and has no usage limit** (concept line 182: single-player, no currency, no death; an irreversible misallocation with no exit is a soft-lock).
 3. **Hand over the shape.** System 8's OQ1 says explicitly "how does system 12's allocation enter the boss check? that shape is currently undefined". This system is that definition: `submittedBuild.points = {POW, SPD, RES, VIT}`, each being the **points allocated** to that attribute (not the final value).
 
@@ -27,7 +27,7 @@ It has three duties, each filling a hole in someone else:
 
 **Three boundaries worth remembering.**
 
-- **The cost of +2 per point must be recorded.** It makes band 2's 39 points equal **78 attribute points**, which with base 40 and gear 54 totals **172** — **past the wall baselines system 4 verified (141/151/161)** — and makes level a 45% strength share against gear's 31%. This is not an error but a **recorded risk** (OQ1): it means late-game level outweighs build, opposite to Pillar 4's intent. If Stage A finds that "stack one attribute" clears a wall, this 2 is the first thing to change.
+- **Each point +1, and it is not an arbitrary number.** It makes bands 0/1/2 total exactly **141/151/161** attribute points (base 50 + points 19/29/39 + gear 72) — **exactly the three sample points where system 4 verified the walls' mutual exclusivity**, so the three-wall sweep needs no re-run. Level's share runs 13%→24% while gear holds 45%+, consistent with Pillar 4's "your build is the answer". The old value 2 would have taken band 0 to 160, past the verified band-2 ceiling of 161, collapsing the three-step ladder (C-1, ruled 2026-12-25).
 - **No per-attribute cap.** User decision 2026-12-04. The cost is that putting all 19 points into POW multiplies damage **5–10×** over base (depending on enemy armour) while the other three attributes become vestigial — directly at odds with system 5 F6's "five distinguishable choice axes". Also a **recorded risk** (OQ2), not an overlooked detail.
 - **Respec is free with no usage limit**, so "I chose wrong" does not exist. That is Pillar 4's mechanism, not a convenience feature.
 
@@ -60,21 +60,21 @@ It has three duties, each filling a hole in someone else:
 
 **What this fantasy does not promise**: it does **not** promise "more points means you will pass". Levels grant attributes, attribute effects are decided by system 5, and whether a wall falls is decided by systems 6/15 (system 7 line 81 makes the same disclaimer). System 6's E1 already shows that defensive attributes cannot save you when output is insufficient.
 
-**Lens notes (game-designer / systems-designer)**: game-designer pointed out that if respec had an hour-long cooldown or a fee, players would choose "look up a guide first" over "try it first" — and what Pillar 4 needs to measure is precisely the latter. systems-designer pointed out that **+2 per point pushes band 2's total attribute points outside system 4's verified range**, so that number must be re-swept against the walls at Stage A rather than settled by feel.
+**Lens notes (game-designer / systems-designer)**: game-designer pointed out that if respec had an hour-long cooldown or a fee, players would choose "look up a guide first" over "try it first" — and what Pillar 4 needs to measure is precisely the latter. systems-designer pointed out that **the value of each allocation point pushes total attribute points outside system 4's verified range**, so that number cannot be settled by feel. **C-1 has ruled it back to 1, putting the three bands at 141/151/161, inside the verified range.**
 
 ## Detailed Design
 
 ### Core Rules
 
-**R1 — Each point gives its attribute +2.**
+**R1 — Each point gives its attribute +1.**
 
 ```
-POINT_VALUE = 2
+POINT_VALUE = 1
 ```
 
-One `unspentPoints` invested in an attribute adds `2` to it from allocation. The four attributes are `POW / SPD / RES / VIT` (system 5's four).
+One `unspentPoints` invested in an attribute adds `1` to it from allocation. The four attributes are `POW / SPD / RES / VIT` (system 5's four).
 
-> **This 2 is a recorded risk, not a proven value.** See Overview and OQ1: it takes band 2's total attribute points to 172, past system 4's verified 141/151/161.
+> **This 1 is C-1's ruling (2026-12-25), not a default.** It makes bands 0/1/2 total exactly **141/151/161** attribute points — the three sample points where system 4 verified the walls' mutual exclusivity. The old value 2 took band 2 to 200 and band 0 to 160 (past the verified band-2 ceiling of 161), collapsing the three-band ladder.
 
 **R2 — The allocation is a four-tuple holding points allocated, not final values.**
 
@@ -192,7 +192,7 @@ unspentPoints + Σ points[X] = level − 1
 |---|---|
 | system 7's `spendPoint` must reject calls with `unspentPoints = 0` | points can go negative and the law fails |
 | system 5 must accept `points × POINT_VALUE` as a term of `attr` composition | allocation has nowhere to take effect |
-| system 8 must fold `points` into `submittedBuild` as-is, without rescaling | the same 2 gets applied twice |
+| system 8's `compose` is the **only** place `points × POINT_VALUE` is folded in (C-2); system 5 no longer adds it | the points are added twice (`POINT_VALUE` becomes squared) |
 
 **What this system requires of downstream**:
 
@@ -218,17 +218,17 @@ pointBonus(points, attr) = points[attr] × POINT_VALUE
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
 | `points[attr]` | int | 0 … `level − 1` | `equip` slice (system 8) | points spent on that attribute |
-| `POINT_VALUE` | int | 2 | constant (this system) | bonus per point |
+| `POINT_VALUE` | int | 1 | constant (this system) | bonus per point |
 
-**Output Range:** 0 … `(level − 1) × 2` (band 2 cap 78).
-**Example:** band 1, `points.POW = 29` → `29 × 2 = 58` POW points.
+**Output Range:** 0 … `(level − 1)` (band 2 cap 39).
+**Example:** band 1, `points.POW = 29` → `29 × 1 = 29` POW points.
 
 **Boundaries:**
 
 | Input | Result |
 |---|---|
 | `points[attr] = 0` | 0 (attribute has only base and gear) |
-| all 39 points into POW (band 2) | 78 → total POW `12 + 78 + gear`, see OQ2 |
+| all 39 points into POW (band 2) | 39 → total POW `12 + 39 + gear` (`POINT_VALUE = 1`), see OQ3 |
 | invalid attribute name | reject (`unknown-attribute`) |
 
 ### F2 — Spent points and respec
@@ -282,22 +282,23 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
 | `POINT_TOTAL[band]` | int | 19 / 29 / 39 | concept line 555 | spendable points in that band |
-| `BASE_SUM` | int | 40 | system 5 (12+10+8+10) | sum of base values |
-| `GEAR_TOTAL` | int | 54 | system 3 (18 × 3 slots) | total gear budget |
+| `BASE_SUM` | int | **50** | system 5 (12+10+8+10+**10**) | sum of base values (including `BASE_HP`, see C-1) |
+| `GEAR_TOTAL` | int | **72** | system 3 (**24** × 3 slots) | total gear budget (24/slot, revised 2026-11-27) |
 
-**Output Range:** 17% … 29% (if `POINT_VALUE = 1`); **29% … 45% (current `POINT_VALUE = 2`)**.
-**Example:** band 2, `POINT_VALUE = 2` → `78 / 172 = 45%`.
+**Output Range:** 13% … 24% (`POINT_VALUE = 1`).
+**Example:** band 2, `POINT_VALUE = 1` → `39 / 161 = 24%`.
 
 **Boundaries:**
 
-| Input | Result |
-|---|---|
-| band 0, `POINT_VALUE = 1` | 19 / 113 = **17%** |
-| band 0, `POINT_VALUE = 2` | 38 / 132 = **29%** |
-| band 2, `POINT_VALUE = 2` | 78 / 172 = **45%** |
-| band 2, `POINT_VALUE = 1` | 39 / 133 = **29%** |
+| Input | Result | Total attribute points |
+|---|---|---|
+| band 0 | 19 / 141 = **13%** | 141 |
+| band 1 | 29 / 151 = **19%** | 151 |
+| band 2 | 39 / 161 = **24%** | 161 |
 
-> **This formula is a diagnostic, not a game rule.** Its only purpose is to make OQ1 visible: at `POINT_VALUE = 2`, band 2's level contributes 45% while gear contributes only 31% (`54/172`) — **late game level outweighs build**, opposite to Pillar 4. That number belongs in Stage A's calibration table, not in the player discovering "I can ignore gear and just stack attributes".
+> **The three totals 141 / 151 / 161 are exactly the three sample points where system 4 verified the walls' mutual exclusivity.** That is not a coincidence — it is the result of `POINT_VALUE = 1` plus the correct base/gear budgets, and it is the direct reason C-1 ruled the value back to 1. The old draft's 113/133 came from the stale `BASE_SUM 40` and `GEAR_TOTAL 54`.
+
+> **This formula is a diagnostic, not a game rule.** Its only purpose is to make the choice of value visible. The old draft computed, at `POINT_VALUE = 2`, band 2's level contributing 45% while gear contributed only 31% — **late game level outweighs build**, opposite to Pillar 4's "your build is the answer" — and that objection is exactly what drove C-1's ruling back to 1. **At 1, band 2 is 24% level / 45% gear**, consistent with Pillar 4. That number belongs in Stage A's calibration table, not in the player discovering "I can ignore gear and just stack attributes".
 
 ## Edge Cases
 
@@ -380,7 +381,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 |---|---|
 | system 7's `spendPoint` must reject `unspentPoints = 0` | points can go negative and the law fails |
 | system 5 must accept `points × POINT_VALUE` as a term of `attr` | allocation has nowhere to take effect |
-| system 8 must fold `points` in as-is, without rescaling | the same 2 is multiplied twice |
+| system 8's `compose` is the **only** place `points × POINT_VALUE` is folded in (C-2); system 5 no longer adds it | the points are added twice (`POINT_VALUE` becomes squared) |
 
 **What this system requires of downstream**:
 
@@ -397,7 +398,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 | Knob | Current value | Source | Safe range | Effect of raising | Effect of lowering |
 |---|---|---|---|---|---|
-| `POINT_VALUE` | **2** | this system (user decision 2026-12-04) | **1 … 2** | higher pushes band 2 far past 172 and lets level fully outweigh build | 1 puts band 2 at 133 points, near system 4's verified 141 |
+| `POINT_VALUE` | **1** | this system (user ruling 2026-12-25, C-1) | **1 … 2** | 2 takes band 2 to 200 and band 0 to 160 — band 0 crosses the verified band-2 ceiling of 161, the three-step ladder collapses, and the wall sweep must be re-run | Cannot go below 1: allocation would have no effect, and Pillar 3's "getting stronger must change the outcome" fails |
 
 **Values that are not knobs**:
 
@@ -412,19 +413,19 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 | Pair | Interaction |
 |---|---|
-| **`POINT_VALUE` ↔ system 4's wall sweep** | system 4 verified three mutually exclusive walls at 141/151/161 total attribute points. `POINT_VALUE = 2` takes band 2 to **172**, **outside the verified range**. Changing this value requires re-running the sweep. |
-| **`POINT_VALUE` ↔ system 3's gear budget** | the gear total budget 54 is fixed. `POINT_VALUE = 2` makes level's contribution (78) exceed gear's (54), opposite to Pillar 4. |
+| **`POINT_VALUE` ↔ system 4's wall sweep** | system 4 verified three mutually exclusive walls at 141/151/161 total attribute points. `POINT_VALUE = 1` (with `BASE_SUM 50` + `GEAR_TOTAL 72`) puts the three bands at exactly **141/151/161**, **inside the verified range, no re-run needed**. Changing this value requires re-running the sweep. |
+| **`POINT_VALUE` ↔ system 3's gear budget** | the gear total budget **72** (24 × 3 slots) is fixed. `POINT_VALUE = 1` keeps level's contribution (39) well below gear's (72), consistent with Pillar 4's "your build is the answer". |
 | **`POINT_VALUE` ↔ system 7's `XP_BASE`** | lowering `POINT_VALUE` weakens level's strength, so players lean more on "one more day" of XP — but that hits `level_cap`, so the practical effect is leaning more on gear and essence. |
 
 **Calibration table** (recheck on any `POINT_VALUE` change):
 
-| band | points | +1 attribute points | +2 attribute points | +2 total attribute points | +2 level share |
-|---|---|---|---|---|---|
-| 0 | 19 | 19 | 38 | 132 | 29% |
-| 1 | 29 | 29 | 58 | 152 | 38% |
-| 2 | 39 | 39 | 78 | **172** | **45%** |
+| band | points | point contribution | base | gear | total | level share | gear share |
+|---|---|---|---|---|---|---|---|
+| 0 | 19 | 19 | 50 | 72 | **141** | 13% | 51% |
+| 1 | 29 | 29 | 50 | 72 | **151** | 19% | 48% |
+| 2 | 39 | 39 | 50 | 72 | **161** | 24% | 45% |
 
-> **At `+2`, band 2's 172 exceeds system 4's verified 161 — the system's most important unresolved risk (OQ1).** It does not affect this system's own correctness, but it affects "are the three walls still mutually exclusive" — system 4's core conclusion.
+> **At `POINT_VALUE = 1` the three bands' totals 141 / 151 / 161 match system 4's verified wall sample points exactly**, so the three-wall mutual exclusivity needs no re-run. **Changing this value means re-running system 4's sweep** — that is C-1's conclusion, and it supersedes the old draft's "172 exceeds the verified range" risk. Gear's share 51%→45% still exceeds level's, consistent with Pillar 4's "your build is the answer".
 
 ## Visual/Audio Requirements
 
@@ -456,7 +457,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 1. **A "reset" button** that refunds everything in one press — not per-point undo
 2. **`unspentPoints` always visible** — the player must know how many remain
-3. **`POINT_VALUE` visible** — "each point +2" must appear on screen, or the player cannot estimate the effect
+3. **`POINT_VALUE` visible** — "each point +1" must appear on screen, or the player cannot estimate the effect
 4. **Unsubmitted state must be prominent** — changing without submitting is the same as not changing (E7)
 
 **Forbidden UI behaviour**:
@@ -474,7 +475,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 | **X1** | `equipment-and-statblock.md` line 651 (OQ1) | **answered**: `submittedBuild.points = {POW, SPD, RES, VIT}`, each being points gained from allocation (R2/R5) | ✅ this file is the answer; OQ1 can close |
 | **X2** | `equipment-and-statblock.md` | `equip` slice assembly validation must include the **conservation equality**: `unspentPoints + Σpoints = level − 1`. System 8's current `submittedBuild` definition lacks this. | ❌ **not landed** |
 | **X3** | `attributes-and-derived-stats.md` F5 (line 282) | **no change needed — verified.** System 5's `attr = max(1, floor((base + Σflat) × (1 + Σpct)))` has a `Σflat` variable table that already reads "**upgrade points** + gear flat affixes" (line 289). So allocation enters via `Σflat` and system 5 needs no new term. **What actually needs settling is who computes `Σflat`**: system 8's X1 already ruled 8 emits `Σflat`, so `points × POINT_VALUE` must be added in **that one place**, exactly once. | ✅ verified; ⚠ double-count risk sits in system 8 |
-| **X4** | `floor-and-boss-definitions.md` | If `POINT_VALUE = 2` stands, the wall sweep must extend to **172** total attribute points (original verified range 141/151/161) | ❌ **not landed** (OQ1) |
+| **X4** | `floor-and-boss-definitions.md` | **Closed 2026-12-25 (C-1).** `POINT_VALUE = 1` puts the three bands at 141/151/161, identical to the verified range, so the sweep needs no extension | ✅ closed |
 
 ### Values this system references in other documents
 
@@ -501,7 +502,7 @@ levelShare(band) = (POINT_TOTAL[band] × POINT_VALUE) / (BASE_SUM + POINT_TOTAL[
 
 **② The conservation law is an equality, not a bound.** System 7 can only check the bound (`spentPoints` is not in its slice). **"Left side larger" means the player silently gets stronger**, and must be rejected by this system or system 8's assembly — it cannot be left to 7.
 
-**③ `POINT_VALUE = 2` is a user decision, but it is outside the verified range.** Band 2 therefore reaches 172 total attribute points, while system 4's three walls were only verified at 141/151/161. This is not "wrong", it is "unverified" — OQ1 records it, and Stage A must re-run the sweep.
+**③ `POINT_VALUE` is ruled back to 1 by C-1 (2026-12-25).** The three bands land at exactly 141/151/161 total attribute points, inside system 4's three-wall verified range, so the sweep needs no re-run. The old value 2 took band 0 to 160 and band 2 to 200, both outside the verified range — that was the "unverified" state, now discharged.
 
 ### Reverse obligations: obligations this system imposes on downstream
 
@@ -521,7 +522,7 @@ Each is independently verifiable by QA. **The literals below were calculated wit
 | # | Assertion | Verification |
 |---|---|---|
 | **AC1** | `spendPoint('POW')` → `unspentPoints −1`, `points.POW +1` | literal |
-| **AC2** | `points.POW = 3` → `pointBonus = 6` (`POINT_VALUE = 2`) | literal |
+| **AC2** | `points.POW = 3` → `pointBonus = 3` (`POINT_VALUE = 1`) | literal |
 | **AC3** | `spendPoint` with `unspentPoints = 0` → reject (`no-points-to-spend`), state unchanged | boundary |
 | **AC4** | `spendPoint('HP')` → reject (`unknown-attribute`) | boundary |
 | **AC5** | the four attribute names are exactly `POW/SPD/RES/VIT` | type |
@@ -582,15 +583,15 @@ Each is independently verifiable by QA. **The literals below were calculated wit
 
 | # | Question | Blocks what | Answerable when |
 |---|---|---|---|
-| **OQ1** | **Is `POINT_VALUE = 2` a user decision, or can system 4's sweep overturn it?** Band 2 therefore reaches 172 total attribute points, past the verified 161. If Stage A shows the three walls are no longer mutually exclusive at 172 (or that "stack one attribute" clears a wall), this 2 must drop to 1. | whether late-game level outweighs build | Stage A (requires re-running system 4's sweep) |
+| **OQ1** | ~~What value should `POINT_VALUE` take~~ **Resolved 2026-12-25 (C-1): 1.** The three bands land at 141/151/161, inside system 4's verified range. If Stage A measures that "stack one attribute" clears a wall, that is a problem with the walls or the data, not with this value. | — | ✅ closed |
 | **OQ2** | **How costly is having no per-attribute cap?** All 19 points into POW multiplies damage 5–10× over base (depending on enemy armour), leaving the other three attributes vestigial. The user decided against a cap, but system 5 F6's "five distinguishable choice axes" needs a lower-bound safeguard. | whether extreme allocation degenerates into one axis | Stage A; or answered by system 5's marginal-value argument |
-| **OQ3** | **Who adds `points × POINT_VALUE` into `Σflat`, and can it be added twice?** System 5's `Σflat` is already defined to include "upgrade points", and system 8's X1 already ruled that 8 emits `Σflat`. If 8 adds it once and 5 adds it again, `POINT_VALUE` is effectively 4. This is a **double-count risk**, not tuning. | whether F1 is counted twice | confirm at system 8's re-review |
+| **OQ3** | ~~**Who adds `points × POINT_VALUE` into `Σflat`, and can it be added twice?**~~ **✅ Closed 2026-12-25 (C-2): the only fold point is system 8's `compose(equipped, points, deriveAffixes)`, and system 5's F5 no longer adds base or points.** The double-count risk is removed by the signature, not by convention. | whether F1 is counted twice | ✅ closed |
 | **OQ4** | **Who owns the conservation equality check: this system or system 8?** This system owns no slice and cannot check in `parse`; system 8 owns the `equip` slice but does not know `unspentPoints`. Neither is complete. A cross-slice checkpoint is needed. | whether E4's rejection can actually land | system 8 re-review, or an envelope extension |
-| **OQ5** | **Should `POINT_VALUE` step down by band?** If band 2's 78 points are too strong, it could become 2/1.5/1 — but points must be integers, so it becomes a 2/2/1 style step. | the late-game strength curve | Stage A |
+| **OQ5** | **Should `POINT_VALUE` step down by band?** If band 2's point contribution were too strong it could step down — but points must be integers, so it becomes a step. **C-1 settled it at 1, under which this question does not arise** — level is only a 24% share, so no step-down is needed. | the late-game strength curve | ✅ closed with C-1 |
 
 **Three things that are not open questions** (decided):
 
-- **+2 per point** — user decision 2026-12-04 (OQ1 records its unverified status without changing the decision).
+- **+1 per point** — C-1 ruling 2026-12-25; the three bands land at 141/151/161 (system 4's verified range).
 - **Respec refunds everything** — user decision 2026-12-04.
 - **No per-attribute cap** — user decision 2026-12-04 (OQ2 records the cost).
 

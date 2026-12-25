@@ -921,20 +921,21 @@ constants:
       - design/gdd/vue-panels.md   # F1 publish throttle; Tuning Knobs
     value: 16
     unit: "ms"
-    notes: "Owner system 25. One tick at 60 Hz; the publisher fires at most once per frame. Safe range 8-34. Too low publishes several times per frame (measurable stutter with 60 items); the max(frameMs, MIN_PUBLISH_MS) form means dropping below 30 fps simply follows the real frame rate rather than clamping."
+    notes: "Owner system 25. Minimum gap between publishes; the publisher runs once per rendered frame and publishes only when now - lastPublishAt >= this value. Output is >= MIN_PUBLISH_MS and unbounded above: when frames are slow it follows the real frame rate rather than clamping (E10). Safe range 8-34. NOT the same formula as max(frameMs, MIN_PUBLISH_MS) - that form (2026-12-21 to 2026-12-24) made frameMs a floor, so the old 'too low publishes several times per frame' note was unreachable and the old 'too high stays at 60 Hz' note described the opposite of the formula. Both were corrected 2026-12-24. Revised at system 25's full design review (MAJOR REVISION NEEDED, 7 specialists)."
     added: 2026-12-21
-    revised: ""
+    revised: "2026-12-24"
 
   - name: BREAKPOINT_PX
     status: active
     source: design/gdd/vue-panels.md
     referenced_by:
-      - design/gdd/vue-panels.md   # F2 layout breakpoint (deliberately shared with 21's UX spec)
-    value: 768
+      - design/gdd/vue-panels.md   # F2 layout breakpoint
+      - design/gdd/systems-index.md   # system 25 row
+    value: 800
     unit: "CSS px"
-    notes: "Owner system 25. Desktop/phone divide, deliberately the same value 21's UX spec uses so the project has one breakpoint, not two. CONSTRAINED by the coupling invariant BREAKPOINT_PX >= 2*PAIR_MIN_COLUMN_PX + GUTTER_PX, currently an equality (768 = 2*372 + 24). Moving this alone makes side-by-side unreachable in the gap. Must be asserted in code (AC-10)."
+    notes: "Owner system 25. Desktop/phone divide. RAISED 768 -> 800 on 2026-12-24: at 768 the joint invariant below was an EQUALITY with zero margin, so any padding, any classic scrollbar, or any single knob move made pair unreachable exactly at the breakpoint. 800 buys 32 px of margin. THE PROJECT HAS ONE BREAKPOINT: system 21's UX spec (design/ux/return-summary.md:208,341) still hardcodes 768 and MUST move to this constant (vue-panels X15) - two breakpoints would leave a 768-799 px window that is 'desktop' to the return summary and 'phone' to the panels. JOINT CONSTRAINT (no independent safe range): BREAKPOINT_PX - 2*OVERLAY_PAD_PX - SCROLLBAR_PX >= 2*PAIR_MIN_COLUMN_PX + GUTTER_PX. Today 800 - 0 - 0 >= 768, margin 32. Asserted at config load, not just in the GDD (AC-12). NOTE raising it adds slack; lowering it removes slack - an earlier GDD draft claimed the opposite."
     added: 2026-12-21
-    revised: ""
+    revised: "2026-12-24"
 
   - name: GUTTER_PX
     status: active
@@ -943,9 +944,9 @@ constants:
       - design/gdd/vue-panels.md   # F3 pair-column formula; Tuning Knobs
     value: 24
     unit: "CSS px"
-    notes: "Owner system 25. Gap between the two side-by-side columns in the pair state. Safe range 16-32."
+    notes: "Owner system 25. Gap between the two side-by-side columns in the pair state. NO independent safe range (16-32 was withdrawn 2026-12-24): 32 alone breaks the joint invariant at the old 768 breakpoint. The real bound is conditional: GUTTER_PX <= BREAKPOINT_PX - 2*OVERLAY_PAD_PX - SCROLLBAR_PX - 2*PAIR_MIN_COLUMN_PX."
     added: 2026-12-21
-    revised: ""
+    revised: "2026-12-24"
 
   - name: PAIR_MIN_COLUMN_PX
     status: active
@@ -954,9 +955,32 @@ constants:
       - design/gdd/vue-panels.md   # F3 feasibility assertion; Tuning Knobs coupling invariant; OQ7
     value: 372
     unit: "CSS px"
-    notes: "Owner system 25. Lowest workable column width for side-by-side: the width at which the comparison table's four fields (label + left value + right value + delta) still fit above the 14 px type floor. DERIVED, NOT MEASURED (OQ7) - does not hold until verified on real hardware. Also moves if art bible 7.3 conflict 1 (long-text line height/width) is ruled."
+    notes: "Owner system 25. Lowest workable column width for side-by-side: the width at which the comparison table's four fields (label + left value + right value + delta) still fit above the 14 px type floor. UNMEASURED PLACEHOLDER (OQ7) - and it is currently CONTRADICTED BY ITS OWN SOURCE: art bible 7.3 conflict 2 ruled the four-field layout unworkable at 380-430 px, and 372 asserts it fits 8 px BELOW that floor. The desktop-vs-phone difference (same y axis, right-aligned monospace) is already the art bible's desktop spec, so it buys no extra budget. Never computed anywhere - no per-field width sum exists. Must be measured on real hardware before this entry is trusted; it also moves if art bible 7.3 conflict 1 (long-text line height/width) is ruled."
     added: 2026-12-21
+    revised: "2026-12-24"
+
+  - name: OVERLAY_PAD_PX
+    status: active
+    source: design/gdd/vue-panels.md
+    referenced_by:
+      - design/gdd/vue-panels.md   # F3 panelContentWidth; joint invariant
+    value: 0
+    unit: "CSS px"
+    notes: "Owner system 25. Horizontal padding of the panel overlay, one side. REGISTERED 2026-12-24 because F3's coupling invariant is only true if this is ZERO: an earlier draft defined pairColumnWidth from 'usable panel width' but evaluated the invariant in viewport px, so ANY non-zero value (or a classic scrollbar) made pair unreachable exactly at the breakpoint where the AC asserted it reachable. Zero is a deliberate decision, not an omission - changing it requires recomputing BREAKPOINT_PX and PAIR_MIN_COLUMN_PX together."
+    added: 2026-12-24
     revised: ""
+
+  - name: SCROLLBAR_PX
+    status: active
+    source: design/gdd/vue-panels.md
+    referenced_by:
+      - design/gdd/vue-panels.md   # F3 panelContentWidth; joint invariant
+    value: 0
+    unit: "CSS px"
+    notes: "Owner system 25. Width consumed by the panel scroll axis. 0 = overlay scrollbars (the design choice). REGISTERED 2026-12-24 for the same reason as OVERLAY_PAD_PX: a classic 15 px scrollbar at the old 768 breakpoint gave a 364.5 px column, below PAIR_MIN_COLUMN_PX, so pair was unreachable in the layout most desktop browsers actually produce."
+    added: 2026-12-24
+    revised: ""
+
   - name: levelCap
     status: active
     source: design/gdd/floor-and-boss-definitions.md
@@ -1075,11 +1099,11 @@ constants:
     variables:
       - points
       - attr
-    output_range: [0, 78]
+    output_range: [0, 39]
     expression: "points[attr] * POINT_VALUE"
-    notes: "Owner system 12. DOUBLE-COUNT RISK (system 12 OQ3): system 5's attr formula ALREADY folds level points in - its Sigma-flat variable table reads 'upgrade points + gear flat affixes'. If system 8 also adds points*POINT_VALUE when emitting Sigma-flat, the point is effectively worth 4. There must be exactly one addition site, and the GDD names system 8's Sigma-flat emission as that site. Upper bound 78 is band 2 (39 points x 2); note that 78 + base 40 + gear 54 = 172, which EXCEEDS system 4's verified wall sweep range of 141/151/161 - see system 12 OQ1."
+    notes: "Owner system 12. SINGLE ADDITION SITE (settled 2026-12-25 by C-2): system 8's compose(equipped, points, deriveAffixes) is the ONLY place points*POINT_VALUE is folded in, and it outputs the final five attributes. System 5 no longer folds level points itself - it receives Sigma-flat already containing them. Adding at both sites would make the point worth POINT_VALUE squared. Upper bound 39 is band 2 (39 points x 1); 39 + base 50 + gear 72 = 161, which IS system 4's verified wall sweep range (141/151/161) - see system 12 C-1."
     added: 2026-12-04
-    revised: ""
+    revised: "2026-12-25 (C-1 POINT_VALUE 2->1, C-2 single addition site in system 8)"
 
   - name: spentPoints
     status: active
@@ -1121,7 +1145,7 @@ constants:
       - band
     output_range: [0, 100]
     expression: "(POINT_TOTAL[band] * POINT_VALUE) / (BASE_SUM + POINT_TOTAL[band] * POINT_VALUE + GEAR_TOTAL)"
-    notes: "Owner system 12. A DIAGNOSTIC, not a game rule - it exists only to make OQ1 visible. At POINT_VALUE = 2 the numbers are band 0 29%, band 1 38%, band 2 45% level share; gear falls to 41%/36%/31%. Level overtaking gear in the late bands runs against Pillar 4 ('your build is the answer'). At POINT_VALUE = 1 the band 2 figure is 29% and gear holds 41%. BASE_SUM 40 (12+10+8+10), GEAR_TOTAL 54 (18 x 3 slots)."
+    notes: "Owner system 12. A DIAGNOSTIC, not a game rule - it exists only to make the value choice visible. At POINT_VALUE = 1 (C-1, 2026-12-25) the level share is band 0 13%, band 1 19%, band 2 24%, and gear holds 51%/48%/45%; level never overtakes gear, which is what Pillar 4 ('your build is the answer') requires. At the rejected POINT_VALUE = 2 the band 2 figure was 39% level vs 36% gear - the axis inverted. BASE_SUM 50 (12+10+8+10+10, incl. BASE_HP), GEAR_TOTAL 72 (24 per slot x 3)."
     added: 2026-12-04
     revised: ""
 
@@ -1132,11 +1156,11 @@ constants:
       - design/gdd/attribute-points-and-respec.md
       - design/gdd/systems-index.md   # system 12 row
       - design/gdd/equipment-and-statblock.md   # folds it into Sigma-flat
-    value: 2
-    unit: "attribute points per unspent point (user decision 2026-12-04)"
-    notes: "Owner system 12. USER DECISION, but UNVERIFIED and flagged: at 2, band 2 totals 78 level points on top of base 40 + gear 54 = 172, which is PAST system 4's verified wall sweep (141/151/161), and level becomes a 45% strength share vs gear's 31%. Safe range 1-2. If Stage A shows the three walls stop being mutually exclusive at 172, or that stacking one attribute clears a wall, this must drop to 1. Do not change it without re-running system 4's wall enumeration."
+    value: 1
+    unit: "attribute points per unspent point (C-1 ruling 2026-12-25)"
+    notes: "Owner system 12. RULED 2026-12-25 (C-1): 1, not 2. At 1 the three bands total 141/151/161 attribute points (base 50 + 19/29/39 points + gear 72), which is exactly system 4's verified wall sweep range, so the walls' mutual-exclusivity proof needs no re-run. At 2 band 0 reached 160 - past the verified band-2 ceiling of 161 - and the three-band ladder collapsed, while band 2 reached 200. Do not change it without re-running system 4's wall enumeration."
     added: 2026-12-04
-    revised: ""
+    revised: "2026-12-25 (C-1: 2 -> 1)"
 
   - name: scheduledChests
     status: active

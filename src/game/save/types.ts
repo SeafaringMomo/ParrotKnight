@@ -8,12 +8,23 @@
 /** The in-memory game state: one entry per registered slice. */
 export type SliceMap = Record<string, unknown>;
 
-/** Save metadata. Belongs to no system; the caller (system 20) fills it (C-1). */
+/**
+ * Save metadata. Five fields, all required (C-1, N-2): system 1 owns the schema,
+ * system 20 writes it, systems 2 and 3 produce `tickHz`/`seed`/`affixAlgoVersion`.
+ * These live in `meta` rather than a slice because they are global parameters
+ * several slices read, and a slice's owner must not own another system's field.
+ */
 export interface EnvelopeMeta {
   /** Unix timestamp in whole seconds (C-6 — never fractional). */
   savedAt: number;
   /** Build identifier, diagnostic only; never drives a migration. */
   gameBuild: string;
+  /** World logic tick rate; a replay at a different rate is refused (system 2, E2). */
+  tickHz: number;
+  /** The world's random-stream root, a uint32 (system 2). */
+  seed: number;
+  /** Affix derivation algorithm version, >= 1; `bag` and `equip` share it (system 3, F4b). */
+  affixAlgoVersion: number;
 }
 
 /** The wire format, present only between encode and decode. */

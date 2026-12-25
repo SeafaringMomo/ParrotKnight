@@ -83,6 +83,7 @@ interface CombatInput {
   companion: {
     DAMAGE: int;         // 每击伤害
     PERIOD: int;         // 攻击间隔毫秒
+    stance: StanceModifiers;   // 系统 14 的四个乘子，见 R2b
   };
   enemy: EnemyRow;       // 系统 4 的 R3 形状，原样传入
   timeoutSec: int;
@@ -90,7 +91,30 @@ interface CombatInput {
 }
 ```
 
-**玩家字段全部来自系统 5 的 F5 合成结果，本系统不做属性合成。** `PEN` 是千分比整数（系统 3 的约定），本系统只在 F1 里把它钳到 `[0, 900]`。
+**玩家字段来自系统 8 的 `compose` 输出（`block.flat` + `PEN_permille`），本系统不做属性合成。** 读到什么就用什么 —— 与系统 15 读同一份 `StatBlock`，这是 Pillar 5「墙检验的是队伍实际用的配装」能成立的原因（C-2）。`PEN` 是千分比整数（系统 3/4/8 的统一单位），本系统只在 F1 里把它钳到 `[0, 900]`。
+
+**R2b — 姿态乘子必须进 `CombatInput`，否则姿态在普通战斗里失效。**
+
+```ts
+interface StanceModifiers {
+  interceptPermille: int;            // 0 | 400
+  companionDamagePermille: int;      // 1000 | 2500 | 800
+  enemyPenReductionPermille: int;    // 0 | 900
+  enemyPeriodPermille: int;          // 1000 | 1600
+}
+```
+
+系统 14 的 `stanceModifiers(stance)` 返回这四个整数，调用方把它原样塞进 `companion.stance`。**本系统按系统 14 的 R2/R3 施加它们**：
+
+```
+localHit    = max(1, ceil(hitTaken × (1000 − interceptPermille) / 1000))
+enemyPeriod = max(1, ceil(enemy.periodMs × enemyPeriodPermille / 1000))
+enemyPEN    = floor(enemy.incomingPEN × (1000 − enemyPenReductionPermille) / 1000)
+companionDmg = floor(DAMAGE × companionDamagePermille / 1000)
+taken(T)    = floor(T / enemyPeriod) × localHit
+```
+
+> **N-3：旧稿的 `CombatInput` 没有这个字段。** 系统 14 要求系统 6 接收四个乘数并在 `taken(T)` 与 `companionDpsMilli` 里施加；而系统 6 的 `CombatInput` 只有 `{DAMAGE, PERIOD}`，F4/F5 用裸 `DAMAGE`。结果：**姿态只在墙上起作用，在 90% 的战斗里是死的** —— 玩家换姿态看不出任何普通战斗差异，Pillar 4「每个 Boss 的正确姿态不同」失去日常可见性。**C-2 一并修了它**：姿态现在与 `block` 走同一条输入路径。
 
 **R3 — 输出携带结论与证据，不只是布尔值。**
 
@@ -175,7 +199,7 @@ effAtkPeriod = stunMs_eff <= 0 ? atkPeriod
 | 系统 | 它要什么 | 本系统给什么 |
 |---|---|---|
 | **7** xp-and-levels | 这层清没清、打了多久 | `outcome === "win"` + `tMs` |
-| **14** companion-and-stances | 随从的伤害贡献 | `companionHits` 与 `companion.DAMAGE × companionHits` |
+| **14** companion-and-stances | 随从的伤害贡献与四个姿态乘子 | `companionHits`、`companionDmg × companionHits`、`StanceModifiers`（R2b） |
 | **15** boss-build-check | **无。** 墙走它自己的 `resolveBoss` | **本系统不向 15 提供接口**——见 R8 |
 | **16** run-progression | 能否推进 | `outcome` 四值 |
 | **17** failure-diagnosis | 失败的是哪条轴 | `outcome`（retreat=防御 / timeout=输出）+ `damageDealt`/`damageTaken` |
@@ -302,7 +326,7 @@ The effective DPS formulas are defined as:
 
 ```
 playerDpsMilli    = effAtkPeriod is finite ? floor(playerDamage × 1000 / effAtkPeriod) : 0
-companionDpsMilli = floor(companion.DAMAGE × 1000 / companion.PERIOD)
+companionDpsMilli = floor(companionDmg × 1000 / companion.PERIOD)   # companionDmg 已乘姿态，见 R2b
 totalDpsMilli     = playerDpsMilli + companionDpsMilli
 ```
 
@@ -310,11 +334,12 @@ totalDpsMilli     = playerDpsMilli + companionDpsMilli
 
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
-| `companion.DAMAGE` | int | 0–50 | data file（**临时值**，待系统 14） | 随从每击 |
+| `companion.DAMAGE` | int | 0–50 | 系统 14（`COMPANION_DAMAGE`，**须为 10**） | 随从每击，姿态乘子前的基值 |
+| `companionDmg` | int | 0–125 | calculated（`floor(DAMAGE × companionDamagePermille/1000)`） | 施加姿态后的随从每击 |
 | `companion.PERIOD` | int | 200–5000 | data file（**临时值**） | 随从间隔 |
 
 **Output Range:** `0` 到约 `200 000`（伤害/毫秒 × 1000）。
-**Example:** `playerDamage 9, effAtkPeriod 1000` → `9 000`；随从 `3/1500` → `2 000`；合计 `11 000` = 每秒 11 点。
+**Example:** `playerDamage 9, effAtkPeriod 1000` → `9 000`；随从 `DAMAGE 10/PERIOD 1500`、`burst`（`companionDamagePermille 2500`）→ `companionDmg = 25` → `floor(25×1000/1500) = 16 666`；合计 `25 666`。
 
 **边界:** `companion.DAMAGE = 0` → `companionDpsMilli = 0`，即「没有随从」——合法配置（系统 14 未实现前）。`effAtkPeriod = ∞` 已被 R5 拦截，此处 `0` 分支只是防御性穷尽。
 
@@ -323,7 +348,7 @@ totalDpsMilli     = playerDpsMilli + companionDpsMilli
 The resolution formulas are defined as:
 
 ```
-dealt(T) = floor(T / effAtkPeriod) × playerDamage + floor(T / companion.PERIOD) × companion.DAMAGE
+dealt(T) = floor(T / effAtkPeriod) × playerDamage + floor(T / companion.PERIOD) × companionDmg
 
 taken(T) = total × hitTaken                              （无腐蚀：corrosionOnsetMs = null）
          = pre × hitTaken + post × hitTakenCorroded      （有腐蚀：见 F6）
@@ -396,7 +421,7 @@ The event timeline is defined as:
 ```
 events = concat(
   {t: k × effAtkPeriod,      kind: "playerHit",    v: playerDamage}  for k = 1..playerHits,
-  {t: k × companion.PERIOD,  kind: "companionHit", v: companion.DAMAGE} for k = 1..companionHits,
+  {t: k × companion.PERIOD,  kind: "companionHit", v: companionDmg} for k = 1..companionHits,
   {t: k × enemy.periodMs,    kind: "enemyHit",     v: hitTaken(t)}   for k = 1..enemyHits,
   {t: tMs,                   kind: outcome}
 )
@@ -501,7 +526,7 @@ events = concat(
 
 ### E9 — `companion.DAMAGE = 0` 是合法配置
 
-**如果随从伤害为 0**：`companionDpsMilli = 0`，等价于"没有随从"。
+**如果随从伤害为 0**：`companionDpsMilli = 0`，等价于"没有随从"。**注意 `COMPANION_DAMAGE` 现应为 10**（系统 14 的 R2/W-1）；0 只是测试用的防御性配置。
 
 **这是系统 14 未实现前的默认**，不是错误。系统 14 落笔后可能改为"随从必有伤害"，但本系统两种都接受。
 
@@ -575,8 +600,8 @@ events = concat(
 | 旋钮 | 当前值 | 来源 | 安全范围 | 调高的后果 | 调低的后果 |
 |---|---|---|---|---|---|
 | `TIMEOUT_SEC` | **60** | data file | 20–120 | 撤退/超时变慢，离线推进被单场战斗拖住；band 3 腐蚀窗口被拉长，`tank` 配装吃亏 | 高血量敌人永远清不掉；`tank` 配装（27 s）会被短判定误杀 |
-| `COMPANION_DAMAGE` | **3** | data file（**临时**，待系统 14） | 0–20 | 随从支配战斗，玩家配装的重要性被稀释——违反 Pillar 4 | 随从变成纯装饰，"该带谁"的判断消失 |
-| `COMPANION_PERIOD` | **1500** | data file（**临时**，待系统 14） | 500–5000 | 同上 | 同上 |
+| `COMPANION_DAMAGE` | **10** | 系统 14（W-1 已裁定，2026-12-07） | 8–12 | 随从支配战斗，玩家配装的重要性被稀释——违反 Pillar 4 | 随从变成纯装饰，"该带谁"的判断消失 |
+| `COMPANION_PERIOD` | **1500** | 系统 14（已裁定） | 1000–2500 | 同上 | 同上 |
 
 **`TIMEOUT_SEC = 60` 的依据**：实测最慢的合法胜局是 `tank` 配装（12/10/20/30/70）对 f5 的 **27 000 ms**。60 s 给它 2.2 倍余量，同时保证一场战斗的离线代价不超过 60 秒。
 
@@ -596,7 +621,7 @@ events = concat(
 | `COMPANION_DAMAGE` ↔ 系统 5 的 `POW` | 随从伤害高于玩家 DPS 时，属性点投入失去意义 |
 | `TIMEOUT_SEC` ↔ 离线推进速率 | 系统 18 一次缺席的预算 = 层数 × 每场时长；60 s × 多层会吃光缺席预算 |
 
-> **`COMPANION_DAMAGE` / `COMPANION_PERIOD` 是临时值，不是设计结论。** 它们会在系统 14 落笔时被替换——14 决定姿态如何改变这两个数。本系统只要求 14 输出 `{DAMAGE, PERIOD}` 这一对，不关心它怎么算。
+> **`COMPANION_DAMAGE` / `COMPANION_PERIOD` 已不再是临时值（W-1 闭合，2026-12-24 复核）。** 系统 14 已落笔并裁定 `COMPANION_DAMAGE = 10`（约占玩家 DPS 43%）、`COMPANION_PERIOD = 1500`；为 3 时 guard 在 99% 的可赢格子里最优，姿态选择是假的。**本系统现在读 14 的这两个值，不再自带一份。** 姿态如何改变它们由 `StanceModifiers` 施加（R2b），不是改这两个常量。
 
 ## Visual/Audio Requirements
 
