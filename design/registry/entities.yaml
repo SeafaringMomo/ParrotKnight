@@ -235,7 +235,7 @@ formulas:
     expression: "{ essence: floor((acc + n) / 200), remainder: (acc + n) mod 200 }"
     notes: "Owner system 3 (F5); system 13 holds the final OVERFLOW_BATCH value and is the ONLY writer of essence.value / essence.accumulator. PURE and single-writer: the old signature took only n and read essence.accumulator inside, which violated purity AND let systems 18 and 13 each call it, double-counting the same n. Must be INTEGER arithmetic - a float 0.005 breaks structuredClone round-trip reproducibility (concept line 526). Boundary tests: (0,0)->{0,0}; (0,199)->{0,199}; (0,200)->{1,0}; two n=30 calls from acc=150 -> {0,180} then {1,10}, total 1 NOT 2."
     added: 2026-12-07
-    revised: ""
+    revised: "2026-12-28 (W-24): re-based per traversal; 23x -> 157x (94x on 19 basis); OVERFLOW_BATCH sensitivity corrected (was inverted)"
 
   - name: essenceRate
     status: active
@@ -246,8 +246,8 @@ formulas:
     variables:
       - batch
     output_range: [0, 100]
-    expression: "passivePerDay = LOOT_DAILY_RATE / OVERFLOW_BATCH; activePerSession = ACTIVE_ITEMS_PER_SESSION * 1; ratio = (active/2h) / (passive/24h)"
-    notes: "Owner system 13. This is the system's ONLY design proof, and the number concept line 524 uses to argue Pillar 6 holds in practice. Verified 2026-12-07: passive 10.55/day, active 20/session, 11.37 days per 120 purchase, 23x active/passive. SENSITIVITY - only OVERFLOW_BATCH moves the ratio: 400->45x, 200->23x, 100->11x, 50->6x. Changing PURCHASE_COST does NOT move it at all (it scales both sides). So price is safe to tune; OVERFLOW_BATCH is the one that must not be touched casually."
+    expression: "W-24 (2026-12-28) re-based per traversal: n_passive = 187.5 - 60 = 127.5; passivePerTraversal = n_passive / OVERFLOW_BATCH = 0.6375; passivePerHour = 0.06375; activePerHour = ACTIVE_ITEMS_PER_SESSION/2 = 10; ratio = 10 / 0.06375 = 157x (19 uses active=60/traversal=6/h -> 94x)"
+    notes: "Owner system 13. This is the system's ONLY design proof, and the number concept uses to argue Pillar 6 holds in practice. RECOMPUTED 2026-12-28 (W-23/24) on the per-traversal basis, because system 9 retired all /day figures (one traversal = 15 floors = 187.5 items / 10 walking hours; no re-run). Old 23x used 2,110/day (passive 0.440/h, 6.9x too high) and is DEAD. Now: passive 0.6375/traversal = 0.06375/h; 120 purchase = 188 traversals passive vs 6 active sessions; ratio 157x (13 basis, active 10/h) or 94x (19 basis, active 6/h) - SAME formula, the split is only the active-side assumption, resolved by 13 OQ1 at Stage A. SENSITIVITY - only OVERFLOW_BATCH moves the ratio (larger batch = less passive = higher ratio): 400->314x, 200->157x, 100->78x, 50->39x. PURCHASE_COST does NOT move it at all. Also: the 0.005-channel range is 0.6375-0.9375 (full bag enters traversal), not 0.6375-0.77625."
     added: 2026-12-07
     revised: ""
 
@@ -1418,9 +1418,9 @@ constants:
     referenced_by:
       - design/gdd/loot-and-auto-pickup.md
       - design/gdd/systems-index.md   # system 9 row
-    value: "[800000,180000,20000,68] / [500000,380000,110000,10000] / [250000,420000,280000,50000]"
+    value: "[800000,200000] / [500000,380000,110000,10000] / [250000,420000,280000,50000]"
     unit: "integer weights per band, columns common/rare/epic/legendary"
-    notes: "Owner system 9. Sums: band 0 = 1,000,068 (not a round number - the 68 is deliberate), bands 1 and 2 = 1,000,000. band 0 legendary = 68/1,000,068 = 0.0068% ~ 1/14,707 items, or 0.14/day at 2,110 - roughly one a week. Derived shares used throughout the GDD: band 0 rare+ = 20.01% (422/day), rare = 18.0% (380/day), epic+ = 2.01% (42/day); band 1 legendary 1.0% (21/day); band 2 epic+ 33% and legendary 5.0% (105/day). UNRESOLVED CONFLICT (D7, 2026-12-04): band 0 emitting a full-shape legendary (k_max=4, PEN->900) contradicts system 3's OQ1 and system 4's F1, both of which say band 0 yields no PEN gear; system 3 explicitly assigned that OQ to system 9. Also D2: the GDD says a 0 weight is legal here, but system 2's weightedPick rejects any weight < 1."
+    notes: "Owner system 9. D7 resolved 2026-12-08: band 0 dropped epic/legendary entirely (was [800000,180000,20000,68]); it is now [800000,200000] = common 80% / rare 20%, sum 1,000,000. Bands 1/2 unchanged, sum 1,000,000. This closes the D7 conflict (band 0 emitting a full-shape legendary contradicted system 3 OQ1 / system 4 F1). Note the two weight tables are now different LENGTHS (band 0 = 2, bands 1/2 = 4) - system 9 AC5 requires a 4-entry band-0 table to be rejected. D2 (zero weight legality) is moot: every entry is >= 1. Derived shares (band 0): rare = 20.0% (not the old 18.0%). Band 1 legendary 1.0%; band 2 epic+ 33% and legendary 5.0%."
     added: 2026-12-04
     revised: ""
 
@@ -1457,7 +1457,7 @@ constants:
       - design/gdd/systems-index.md          # system 19 row
     value: 2110
     unit: "items per 24 h at dropMultiplier 1.0"
-    notes: "Measured in the concept's toy run (2,110 in 24 h; 14,774 in 7 days), NOT a design choice - it is the input that makes the bag cap necessary. Steady state = 2,110/day because the bag is already full; 2,050 (= 2,110 - 60) is day 0 only, when the first full bag absorbs 60. At 0.005/item the steady-state essence flow is therefore 10.55/day, not 10 - the item GDD corrected this on 2026-11-30 and systems-index and the concept still print the day-0 figure. The loot GDD must not restate a third number. Registered because changing it re-derives bag-fill time, essence flow and the '23x active-over-idle' claim all at once."
+    notes: "W-24 (2026-12-28): this is now ONLY the toy-run measurement behind the quota argument (JSON.stringify on an unbounded bag), NOT an economic input. System 9 retired every /day figure - one traversal = 187.5 items (no re-run, canWalk monotonic), so essence flow is computed per traversal by system 13, not from this number. Do NOT derive passive essence from 2,110 any more; the old '10.55/day / 23x' chain is dead. Kept for the Technical Considerations quota paragraph (concept 403/468)."
     added: 2026-12-04
     revised: ""
 
@@ -1670,7 +1670,7 @@ constants:
       - n
     output_range: [0, 6000]
     expression: "n=0 -> sequenceMs=0, perChestMs=0 (E1, no screen 2). n>=1: sequenceMs(n) = min(n*PER_CHEST_MS, SEQUENCE_CAP_MS); perChestMs(n) = floor(sequenceMs(n)/n); lastChestMs(n) = sequenceMs(n) - (n-1)*perChestMs(n). PER_CHEST_MS=450, SEQUENCE_CAP_MS=6000"
-    notes: "Owner system 21. The only timing choice in the system, and the only place 21 does arithmetic. Verified 2026-12-14: an 8 h absence yields exactly 13 chests (28800/2160 = 13 remainder 720 s) so 13*450 = 5850 ms - DELIBERATELY just under the 6000 cap. Compression BEGINS at n=14 = 8.4 h (14*2160 s); the cap is reached at n=30 = 18 h (30*2160 s), NOT 24 h. perChest 450 (n<=13) -> 428 (n=14) -> 206 (n=29, lastChev 232) -> 200 (n=30). The invariant holds over n-1 intervals: (n-1)*perChestMs + lastChestMs = sequenceMs (13*428+436=6000; 12*450+450=5850) - the OLD 'sum over n terms' form was false and is corrected. lastChestMs is the whole final interval, not a remainder. PER_CHEST_MS's safe ceiling is 461, NOT 500: 13*461=5993 (no compression), 13*462=6006 (first compression). The remainder goes to the LAST pool because it is at most n-1 ms."
+    notes: "Owner system 21. The only timing choice in the system, and the only place 21 does arithmetic. Verified 2026-12-14: an 8 h absence yields exactly 13 chests (28800/2160 = 13 remainder 720 s) so 13*450 = 5850 ms - DELIBERATELY just under the 6000 cap. Compression BEGINS at n=14 = 8.4 h (14*2160 s); the cap is reached at n=30 = 18 h (30*2160 s), NOT 24 h. perChest 450 (n<=13) -> 428 (n=14) -> 206 (n=29, lastChev 232) -> 200 (n=30). The invariant holds over n-1 intervals: (n-1)*perChestMs + lastChestMs = sequenceMs (13*428+436=6000; 12*450+450=5850) - the OLD 'sum over n terms' form was false and is corrected. lastChestMs is the whole final interval, not a remainder. PER_CHEST_MS's safe ceiling is 461, NOT 500: D-3 (2026-12-25): real n <= 10 (6 h = 10 chests), so compression never triggers; safe ceiling is 600 (10*600=6000 stays uncompressed, 10*601=6010 compresses)."
     added: 2026-12-10
     revised: "2026-12-14: n=0 branch; corrected invariant to n-1 intervals; lastChestMs renamed; compression 8.4 h not 12 h; cap 18 h not 24 h"
 
@@ -1681,9 +1681,9 @@ constants:
       - design/gdd/return-summary-panel.md
     value: 450
     unit: milliseconds
-    notes: "Owner system 21. Safe range 300-461 (NOT 300-500). Compression of the normal 8 h absence (13 chests) begins at the first PER with 13*PER > 6000: 13*461=5993 stays uncompressed, 13*462=6006 compresses - so 461 is the max. Below 300 a 13-chest sequence finishes in 3.9 s and the ORDER - the whole point of art bible state 5 - stops being readable. Not a balance knob: it affects no drop, no value, no progression."
+    notes: "Owner system 21. D-3 (2026-12-25): real n <= 10 (6 h = 10 chests). Safe range 300-600: 10*600=6000 stays uncompressed, 10*601=6010 compresses - so 600 is the max. (The old 461 was for the pre-D-3 normal absence of 13 chests.) Below 300 a 10-chest sequence finishes in 3.0 s and the ORDER - the whole point of art bible state 5 - stops being readable. Not a balance knob: it affects no drop, no value, no progression."
     added: 2026-12-10
-    revised: "2026-12-14: safe upper bound corrected 500 -> 461 (500 was already compressing)"
+    revised: "2026-12-25: safe upper bound 461 -> 600 after D-3 capped absence at 6 h (10 chests); 461 was for the old 13-chest absence"
 
   - name: SEQUENCE_CAP_MS
     status: active

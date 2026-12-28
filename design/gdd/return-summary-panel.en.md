@@ -139,7 +139,7 @@ interface SummaryView {
     admittedCount: int;
     overflowedCount: int;
     essenceFromChests: int;
-    renderedText: string;               // "13 chests · 3 to bag · 10 overflowed · +5 essence"
+    renderedText: string;               // "10 chests · totals to bag / overflow / essence"
   } | null;
 }
 ```
@@ -242,7 +242,7 @@ for chest of queue (oldest → newest):          # array order = creation order 
 After the sequence runs, screen 2 shows one line:
 
 ```
-13 chests · 3 to bag · 10 overflowed · +5 essence
+10 chests · totals to bag / overflow / essence
 ```
 
 ```
@@ -430,7 +430,7 @@ lastChestMs(n)    = sequenceMs(n) − (n − 1) × perChestMs(n)           # fin
 
 **Invariants:** `sequenceMs ≤ SEQUENCE_CAP_MS`; `perChestMs` is non-increasing over n ∈ [1,30] (13→14: 450→428; 29→30: 206→200); **`(n−1) × perChestMs + lastChestMs = sequenceMs` always** (n ≥ 1); `perChestMs(13) = PER_CHEST_MS` (**14 chests is the compression hinge**).
 
-> **`n = 14` is the boundary between "uncapped" and "capped", and its unit is **chests**, not hours.** An 8 h absence yields **13 chests** (28,800 / 2,160 = 13 remainder 720 s), landing one below the hinge — each chest a full 450 ms (5,850 ms). **The first compression is n = 14 = 8.4 h** (14 × 2,160 s = 30,240 s), **not the old draft's "above 12 h"**; **the 30-chest cap is reached at 18 h** (30 × 2,160 s = 64,800 s), **not the old draft's "from 24 h"** (12 h is 20 chests, before the cap).
+> **After D-3 the real `n` is ≤ 10, so compression never triggers.** A 6 h absence yields **10 chests** (21,600 / 2,160 = 10 exact); 10 × 450 = 4,500 ms ≤ `SEQUENCE_CAP_MS` 6,000, so every chest is a full 450 ms with no compression. **F3's formula is unchanged** (it is the general definition over `n ∈ [1,30]`; n = 13/14/30 remain formula points), but the **operating point** moved from "8 h → 13 chests" to "6 h → 10 chests": the hinge `n = 14` and the cap `n = 30` are now **both unreachable** (6 h gives only 10).
 >
 > **`PER_CHEST_MS`'s safe upper bound is 461, not 500.** The first compression happens at the **first** value with `13 × PER > 6,000`: 13 × 461 = 5,993 (no compression), 13 × 462 = 6,006 (compression). So the safe range is **300–461**, 461 being the max that keeps an 8 h absence uncompressed. The old draft (and registry line 1589) writing "500" picked an **already-compressed** value.
 >
@@ -629,7 +629,7 @@ The player cannot change `lootBand` during an absence (it is floor-derived), so 
 
 | Knob | Value | Safe range | Larger | Smaller |
 |---|---|---|---|---|
-| `PER_CHEST_MS` | **450** | **300 – 461** | **from 462 an 8 h absence (13 chests) is capped** (13×462=6,006>6,000), the normal case starts being compressed | below 300 a 13-chest sequence uses only 3.9 s, the "order" cannot be read |
+| `PER_CHEST_MS` | **450** | **300 – 600** | **from 601 a 6 h absence (10 chests) is capped** (10×601=6,010>6,000), the normal case starts being compressed | below 300 a 10-chest sequence uses only 3.0 s, the "order" cannot be read |
 | `SEQUENCE_CAP_MS` | **6000** | 4000 – 10000 | over 10 s it is out of proportion to a "5–15 minute daily return" | below 4 s a 30-chest absence gives 133 ms each, no sequence at all |
 | `ACCELERATE_MULTIPLIER` | **2×** | fixed 2 | — | — |
 | **`STALL_THRESHOLD`** (**display dependency, not this system's knob**) | **5** | 3 – 8 (system 16) | the `stalled` sentence's "{N} in a row" follows | same; **21 only reads it to compose sentences, does not own it** |
@@ -729,7 +729,7 @@ The player cannot change `lootBand` during an absence (it is floor-derived), so 
 | Total duration | `≤ 6000 ms` |
 | Acceleration | tap 1 → remaining duration 2× (`remainingMs/2`); tap 2 → one pool per frame (still in order) |
 | Text (in progress) | **no item list** (R12); shows only progress "7 / 13" |
-| **Text (closing, R5a)** | "13 chests · 3 to bag · 10 overflowed · +5 essence" (F3); totals only, no item names |
+| **Text (closing, R5a)** | "10 chests · totals to bag / overflow / essence" (F3); totals only, no item names |
 
 ### Missing prerequisites (must be re-checked)
 
@@ -847,7 +847,7 @@ Concept line 69: "set auto-open to get a longer return sequence" — **self-cont
 22. **GIVEN** `n = 14`, **WHEN** computed, **THEN** `sequenceMs = 6,000`, `perChestMs = 428`, `lastChestMs = 436` (capped). 〔Unit〕
 23. **GIVEN** `n = 30`, **WHEN** computed, **THEN** `sequenceMs = 6,000`, `perChestMs = 200`. 〔Unit〕
 24. **GIVEN** any `n ∈ [1,30]`, **WHEN** computed, **THEN** `sequenceMs ≤ 6,000` and **`(n−1)·perChestMs + lastChestMs = sequenceMs`** (not the old draft's false n-term invariant) and `perChestMs` is non-increasing. 〔Unit〕
-25. **GIVEN** an 8 h absence (13 chests), a fake clock advancing 450 ms/chest, **WHEN** played, **THEN** each pool's interval is **exactly 450 ms**, the last pool lights at 5,400 ms, and it ends at 5,850 ms. 〔Integration / fake clock〕
+25. **GIVEN** a 6 h absence (10 chests), a fake clock advancing 450 ms/chest, **WHEN** played, **THEN** each pool's interval is **exactly 450 ms**, the last pool lights at 4,050 ms, and it ends at 4,500 ms. 〔Integration / fake clock〕
 26. **GIVEN** `n = 13`, a fake clock, **WHEN** tapping once after the 4th pool, **THEN** the remaining 9 pools are **225 ms** apart (`perChestMs/2`), the lit count unchanged; after a second tap, the remaining pools light **one per frame** in order. **"Halved" is tested in "remaining" terms, not overall.** 〔UI / fake clock〕
 
 ### Group F — Opening (R5 / R6)
@@ -963,7 +963,7 @@ E12 requires "use the production band", but 11's `Chest = { eventId, tier }` doe
 9. **Delete the false X4** (11 already lists 21); add 20/1 deps; fix 9→10 fields, `createdAtSec`→array order.
 10. AC rewrite: drop source-grep assertions, add fake clocks/spies/read-only proxy, move AC38/39 to "blocked criteria", delete the unreachable old AC18.
 
-**Recomputed literals** (Python, 2026-12-14): 8 h = **13 chests**; compression starts at **n = 14 = 8.4 h**; cap at **n = 30 = 18 h**; `perChestMs` 450→428 (n=14)→206 (n=29, final interval 232)→200 (n=30); `PER_CHEST_MS` safe upper bound **461** (13×461=5,993, 13×462=6,006).
+**Recomputed literals** (Python, 2026-12-28, post-D-3): 6 h = **10 chests**, sequence 4,500 ms, no compression; hinge `n = 14` and cap `n = 30` **unreachable**; `PER_CHEST_MS` safe upper bound **600** (10×600=6,000, 10×601=6,010). F3's general formula (n=13/14/29/30 points) unchanged.
 
 **Upstream defects found (this time)**: X2 reset hook, X5 band, X5b `consumeChests`, X10 `axesFromLastAbsence`; **X4 withdrawn** (the original judgment was wrong).
 

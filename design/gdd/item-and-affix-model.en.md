@@ -447,9 +447,9 @@ The dismantle value is **flat in MVP** (not by rarity, not by shape — but by *
 
 > **Provenance pricing is the mechanical part of R8 (2026-11-30, see R8).** this-session 1.0 vs carried-over 0.005 makes "active > absent" hold; "manual vs overflow" alone is insufficient, because the 60 items absence produced can also be manually dismantled.
 
-> **Ruling: flat, systems-index authoritative (2026-11-27).** The old version used a rarity ladder `{1,3,8,20}`, in three-way conflict with this file's own "overflow same price" and `systems-index.md` line 134 (manual 1.0 / overflow 0.005 / purchase 120). A rarity ladder would make 2,050 items/day of overflow yield ~5,000–6,000 essence/day (≈4,800/day at a 70/20/8/2 rarity mix — **that mix is an assumption, 9's drop table is unwritten**) against the calibrated **10.25** — a >100× hole that destroys Pillar 6. **Rejected alternative:** the rarity ladder. If ever reintroduced, it **must** first recompute the 120 purchase price and the 23× active/offline ratio.
+> **Ruling: flat, systems-index authoritative (2026-11-27).** The old version used a rarity ladder `{1,3,8,20}`, in three-way conflict with this file's own "overflow same price" and `systems-index.md` line 134 (manual 1.0 / overflow 0.005 / purchase 120). A rarity ladder would make one traversal's 127.5 overflow items yield several times the calibrated value (0.6375/traversal) — an order-of-magnitude hole that destroys Pillar 6. **Rejected alternative:** the rarity ladder. If ever reintroduced, it **must** first recompute the 120 purchase price and the active/passive ratio (currently 157×).
 
-> **The steady-state daily flow is 2,110, not 2,050 (2026-11-30 revision).** 2,050 = 2,110 − 60 is only **day 0** (the first full bag absorbing 60). At steady state the bag is already full, so overflow ≈ 2,110/day → 10.55 essence/day → 11.4 days/purchase. The old 10.25 and 11.7 are day-0 figures, now labeled "day 0".
+> **W-24 (2026-12-28): this section is recomputed on the per-traversal basis.** The old "2,110/day", "10.55", "11.4 days" rested on a toy-run measurement; system 9 retired the /day basis. Real basis: one traversal = 187.5 items → 127.5 overflow → 0.6375 essence/traversal.
 
 ### F6 — ilvl (stored, not used for power)
 

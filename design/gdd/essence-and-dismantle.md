@@ -4,7 +4,7 @@
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-07
 > **Last Verified**: 2026-12-07
-> **Creative Director Review (CD-GDD-ALIGN)**: **APPROVE 2026-12-07** — Phase 5 run in-session. Pillar 6 is served mechanically rather than rhetorically: the 23× active/passive ratio is *produced by* provenance pricing (R3), and without R3 the same numbers collapse to a 1.7-day hole that system 3 line 142 had already quantified. Pillar 4 is served by R5 — the player specifies a shape, which rewards knowing what the wall needs instead of luck. Anti-pillars hold: flat dismantle value refuses a second judgement layer, R5 is deterministic (not a reroll), and the UI section forbids recommendations. **Checked hardest**: does the sink bypass the loot hunt? No — R4 excludes PEN, so the deepest penetration shape stays drop-only, and the exclusion is enforced twice (R4 and AC20, where `kBoost` explicitly does not participate).
+> **Creative Director Review (CD-GDD-ALIGN)**: **APPROVE 2026-12-07** — Phase 5 run in-session. Pillar 6 is served mechanically rather than rhetorically: the active/passive ratio (**157×** after the W-24 recompute; was stated 23× on a now-retired /day basis) is *produced by* provenance pricing (R3), and without R3 passive income inflates ~94× and Pillar 6 fails, which system 3 had already quantified. Pillar 4 is served by R5 — the player specifies a shape, which rewards knowing what the wall needs instead of luck. Anti-pillars hold: flat dismantle value refuses a second judgement layer, R5 is deterministic (not a reroll), and the UI section forbids recommendations. **Checked hardest**: does the sink bypass the loot hunt? No — R4 excludes PEN, so the deepest penetration shape stays drop-only, and the exclusion is enforced twice (R4 and AC20, where `kBoost` explicitly does not participate).
 > **Implements Pillar**: Pillar 6「练不到答案」——等待的产出比主动低一个数量级，所以「挂更久」买不到强度；Pillar 4「你的配装是答案」——essence 是唯一能把「我判断要什么形状」变成装备的资源
 
 ## Summary
@@ -17,7 +17,7 @@
 
 本系统有两个不可交换的职责，它们的方向相反：
 
-1. **水龙头（faucet）—— 把物品变成 essence。** 两条通道：**溢出自动拆解**每 200 件记 1（整数累加器），**手动拆解**一件给 1——但**只限本会话新拾取的物品**。跨回归留在背包里的物品按溢出价计。这条「按出处定价」是 Pillar 6 的机制核心：只区分「手动 vs 溢出」不够，因为挂机产出的物品也能手动拆（系统 3 第 142 行）。
+1. **水龙头（faucet）—— 把物品变成 essence。** 两类入口：**溢出通道**每 200 件记 1（整数累加器），**手动拆解**一件给 1——但**只限本会话新拾取的物品**。跨回归留在背包里的物品按溢出价计。**溢出通道有三个来源，件数相加后走同一次累加**：① 背包满后的进包溢出（系统 19）、② **被过滤器拒掉的件数 `filteredOut`（系统 9）**、③ 跨回归物品的手动拆解（系统 19）。三者都按 0.005/件、共用同一个 `accumulator`（C-4，2026-12-25）。这条「按出处定价」是 Pillar 6 的机制核心：只区分「手动 vs 溢出」不够，因为挂机产出的物品也能手动拆（系统 3 第 142 行）。
 2. **水槽（sink）—— 把 essence 变成确定性改动。** **升档**（提升 `k` 上限与词条池层级）与**定向买词条**（玩家指定属性与点数）。两条都**不抽奖**（概念第 585 行明确「不做随机 reroll」）。
 
 **R10 — `applyOverflow` 是 `essence` 片的唯一写者函数（N-5）。**
@@ -32,8 +32,8 @@ type Provenance = 'thisSession' | 'carriedOver';
 
 分两条通道，与系统 3 的 `manualDismantleValue` 一致：
 
-- `thisSession` → `value += n × 1`，`accumulator` **不动**（手动拆解走的是这一条）。
-- `carriedOver` → 调系统 3 的纯函数 `overflowYield(accumulator, n)`，把返回的 `essence` 加到 `value`、`remainder` 写回 `accumulator`。
+- `thisSession` → `value += n × 1`，`accumulator` **不动**（手动拆解本会话物品走这一条）。
+- `carriedOver` → 调系统 3 的纯函数 `overflowYield(accumulator, n)`，把返回的 `essence` 加到 `value`、`remainder` 写回 `accumulator`。**`n` 是三个来源之和**：进包溢出（19）+ `filteredOut`（9）+ 跨回归手动拆解（19）。
 
 `n = 0` → 同引用返回。**每批事件调用一次，不是逐件一次**（整数累加器）。
 
@@ -45,8 +45,8 @@ type Provenance = 'thisSession' | 'carriedOver';
 
 **四条要记住的边界。**
 
-- **溢出是 0.005/件，不是 1/200 的另一种写法。** 它是整数累加器：每 200 件记 1，余数跨会话保留。稳态日流量 2,110 件 → **10.55 essence/天** → 一次 120 的采购要 **11.4 天**。主动游玩 2 小时约 20 件本会话物品 → **20 essence/会话** → 6 个会话。**主动 ≈ 等待的 23 倍**。
-- **「按出处定价」不是优化，是 Pillar 6 的支柱。** 若跨回归物品也能按 1.0 拆，日回归玩家约 70.5 essence/天，120 采购只需 **1.7 天**——那个洞比 11.4 天大一个数量级（系统 3 第 142 行已量化）。
+- **溢出是 0.005/件，不是 1/200 的另一种写法。** 它是整数累加器：每 200 件记 1，余数跨会话保留。**一次遍历 127.5 件走溢出通道 → 0.6375 essence/遍历 = 0.0638/小时** → 一次 120 的采购要 **188 次遍历**（行走时间）。主动游玩 2 小时约 20 件本会话物品 → 6 个会话。**主动 ≈ 等待的 157 倍**。
+- **「按出处定价」不是优化，是 Pillar 6 的支柱。** 若跨回归物品也能按 1.0 拆，一次遍历的 60 件 = 60 essence，而被动侧 127.5 件本应只给 0.6375——**被动收入被放大 ~94 倍**，Pillar 6 直接失效（系统 3 已量化这一条）。
 - **升档不升破甲**（用户裁定 2026-12-07）。系统 3 R4 把 PEN 上限绑在稀有度上，传奇是唯一能到 90% 的档。若 essence 升档能升 PEN，深破甲就变成可购买的，掉落猎获（Pillar 6 认可的那条路）就被绕过了。**升档只放宽 `k` 与池层级**。
 - **「定向买词条」现在有了存储位置。** 它需要玩家指定的形状，所以系统 3 的 `Item` 在 2026-12-07 加入了可选第五字段 `spec`（本系统是唯一写者）。这让「指定」成为可能，代价是 60 格背包从 ~4.3 KB 到 **~4.7 KB**（全部未指定；已指定的每件再多约 43 字节，而受 120 价格所限，一次 15 层通关通常只有 1–5 件）。
 
@@ -74,8 +74,8 @@ type Provenance = 'thisSession' | 'carriedOver';
 |---|---|
 | 拆解必须**不做判断** | R1：扁平计价，不看形状、不看稀有度 |
 | 指定必须**确定性** | R5：玩家给 `spec`，不抽奖 |
-| 价格必须**让人犹豫** | F1 校准：120 对应 11.4 天被动或 6 个主动会话 |
-| 等待必须**明显低效** | F2：按出处定价，使主动 ≈ 23× 等待 |
+| 价格必须**让人犹豫** | F2 校准：120 对应 **188 次遍历**被动或 **6 个主动会话** |
+| 等待必须**明显低效** | F2：按出处定价，使主动 ≈ **157×** 等待 |
 
 **这个幻想不承诺什么**：它**不**承诺「花 essence 就能过关」。它只承诺「你能把一件已有的装备改成你要的形状」。能不能过关由系统 5/6/15 决定。
 
@@ -113,7 +113,7 @@ accumulator  = r
 
 `provenance` 由系统的 `pickedAt` 判定（系统 19 拥有）：本会话内拾取 = `thisSession` → 1.0/件；跨回归仍在背包 = `carriedOver` → 走溢出累加器（0.005/件）。
 
-> **这是 Pillar 6 的机制核心，不是细节。** 若不加这条，日回归玩家每次回来手动拆 60 件 = 60 essence，加上溢出 10.55，约 70.5/天，120 采购只需 1.7 天（系统 3 第 142 行已量化）。加上这条后，那 60 件按 0.005 计 = 0.3 essence。
+> **这是 Pillar 6 的机制核心，不是细节。** 若不加这条，每次回归手动拆 60 件 = 60 essence，加上被动，120 采购只需约 2 次遍历（系统 3 已量化）。加上这条后，那 60 件按 0.005 计 = 0.3 essence，于是被动侧回到 0.6375/遍历、主动仍 157×。
 
 **R4 — 升档：写入 `spec.kBoost`，只放宽 `k` 上限与池层级，不放宽 PEN 上限。**
 
@@ -185,7 +185,7 @@ essence = { value: int, accumulator: int }   # value ≥ 0；accumulator ∈ [0,
 
 | From | 事件 | To | 副作用 |
 |---|---|---|---|
-| 任意 | 溢出 `n` 件 | 累加 | `{e,r} = overflowYield(acc,n)`；`value += e`；`accumulator = r` |
+| 任意 | 溢出 `n` 件（进包溢出 + `filteredOut` + 跨回归手动拆解，三者相加） | 累加 | `{e,r} = overflowYield(acc,n)`；`value += e`；`accumulator = r` |
 | 任意 | 手动拆解本会话物品 `n` 件 | 累加 | `value += n × 1`（**不经累加器**——1.0 是整数） |
 | 任意 | 手动拆解跨回归物品 `n` 件 | 累加 | **走溢出通道**：`{e,r} = overflowYield(acc,n)`（0.005/件） |
 | 任意 | 升档（付 120） | 扣款 | `value −= 120`；`item.spec.kBoost += 1` |
@@ -224,7 +224,7 @@ essence = { value: int, accumulator: int }   # value ≥ 0；accumulator ∈ [0,
 
 | 系统 | 接口 | 状态 |
 |---|---|---|
-| **18** offline-simulation | 在 C-3 链里调本系统结算溢出 | ⚠ 18 未设计 |
+| **18** offline-simulation | 在 C-3 链里调本系统结算溢出：`applyOverflow(essence, n, provenance)`，**每个掉落事件一次**，`n` = 进包溢出 + `filteredOut` | ✅ 18 已设计（C-4/C-5 后接口对齐） |
 
 **本系统要求上游做的（反向义务）**：
 
@@ -239,7 +239,7 @@ essence = { value: int, accumulator: int }   # value ≥ 0；accumulator ∈ [0,
 | 义务 | 若未履行 |
 |---|---|
 | 系统 19 必须在溢出时把 `n` 与 `provenance` 传对 | 跨回归物品按 1.0 拆，Pillar 6 的洞重开 |
-| 系统 18 必须只调一次 | 双记 |
+| 系统 18 必须**每个掉落事件只调一次**，`n` = 溢出 + `filteredOut` 之和 | 拆成两次调用会改变累加器余数（路径相关），破坏离线/在线 parity |
 | 系统 21 必须显示 `value` 而非自己累加 | 两个余额 |
 
 **本系统明确不做**：不数等级（→ 7）、不合属性（→ 5）、不派生形状（→ 3）、不掉落（→ 9）、不管背包上限（→ 19）、不组装配装（→ 8）。
@@ -261,11 +261,11 @@ overflowYield(acc, n) = { essence: floor((acc + n) / OVERFLOW_BATCH), remainder:
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
 | `acc` | int | 0 … 199 | `essence.accumulator` | 上一次的余数 |
-| `n` | int | ≥ 0 | 系统 19 | 本次走溢出通道的件数 |
+| `n` | int | ≥ 0 | 系统 19 + **系统 9 的 `filteredOut`** | 本次走溢出通道的件数（三来源之和，C-4） |
 | `OVERFLOW_BATCH` | int | 200 | constant（本系统） | 每 200 件记 1 |
 
 **Output Range:** essence `0 … floor((199+n)/200)`；remainder `0 … 199`。
-**Example:** `acc = 0, n = 2110` → `{essence: 10, remainder: 110}`（一天稳态）。
+**Example:** `acc = 0, n = 127.5` → `{essence: 0, remainder: 127}`（一次遍历最优情形）；`acc = 0, n = 200` → `{essence: 1, remainder: 0}`。
 
 **边界:**
 
@@ -275,44 +275,57 @@ overflowYield(acc, n) = { essence: floor((acc + n) / OVERFLOW_BATCH), remainder:
 | `(0, 199)` | `{0, 199}` |
 | `(0, 200)` | `{1, 0}` |
 | `(150, 30)` 然后 `(180, 30)` | `{0,180}` 然后 `{1,10}` → 合计 **1**，不是 2 |
-| `(110, 2110)` | `{11, 20}` |
+| `(110, 200)` | `{1, 110}` |
 
 **不变量:** remainder 恒在 `[0,199]`；同输入同输出；**一条 `n` 序列的总产出与一次性传入相同**（这是整数累加器的意义）。
 
 ### F2 — 稳态与主动/被动的比值
 
+> **口径（W-23/24 重算，2026-12-28）：以「一次遍历」为单位，不以「/天」为单位。** 系统 9 已作废所有 /天 口径——一次遍历 15 层、`canWalk` 单调、无重跑，「逐日经济无稳态」（9 的 X12）。基准：**一次遍历 187.5 件 / 10 行走小时**（9 R3）。
+
 The `essenceRate` formula is defined as:
 
 ```
-passivePerDay   = LOOT_DAILY_RATE / OVERFLOW_BATCH
-activePerSession = ACTIVE_ITEMS_PER_SESSION × MANUAL_DISMANTLE_THIS_SESSION
-daysPerPurchase  = PURCHASE_COST / passivePerDay
-sessionsPerPurchase = PURCHASE_COST / activePerSession
+n_passive        = perTraversalGenerated − bagCapacity       # 全部走 0.005 通道的件数
+passivePerTraversal = n_passive / OVERFLOW_BATCH
+activePerTraversal  = ACTIVE_ITEMS_PER_SESSION × (WALK_HOURS / SESSION_HOURS)
+traversalsPerPurchase = PURCHASE_COST / passivePerTraversal
+sessionsPerPurchase   = PURCHASE_COST / ACTIVE_ITEMS_PER_SESSION
+ratio = activePerTraversal / passivePerTraversal
 ```
 
 **Variables:**
 
-| Variable | Type | Range | Source | Description |
+| Variable | Type | Value | Source | Description |
 |---|---|---|---|---|
-| `LOOT_DAILY_RATE` | int | 2110 | 概念第 390 / 514 行 | 稳态溢出件数/天 |
-| `ACTIVE_ITEMS_PER_SESSION` | int | ~20 | 概念第 522 行 | 一次 2 小时会话新拾取件数 |
+| `perTraversalGenerated` | int | **187.5** | 系统 9 R3（50×1.0+50×1.25+50×1.5） | 一次遍历掉落件数 |
+| `bagCapacity` | int | 60 | 系统 19 | 背包上限（包从空开始） |
+| `n_passive` | int | **127.5** | calculated | 溢出 + `filteredOut`（C-4：两者相加走同一累加器） |
+| `OVERFLOW_BATCH` | int | 200 | constant（本系统） | 每 200 件记 1 |
+| `ACTIVE_ITEMS_PER_SESSION` | int | ~20 | 概念第 522 行 | 一次 2 h 会话新拾取件数 |
+| `WALK_HOURS` / `SESSION_HOURS` | int | 10 / 2 | 系统 9 / 概念 | 遍历时长 / 会话时长 |
 | `PURCHASE_COST` | int | 120 | constant（本系统） | 升档或定向一次 |
 
-**Output Range:** `passivePerDay = 10.55`；`activePerSession = 20`；`daysPerPurchase = 11.37`；`sessionsPerPurchase = 6`。
-**Example:** 120 / 10.55 = **11.37 天**被动；120 / 20 = **6 个会话**（约 12 小时）主动。
+**Output Range:** `passivePerTraversal = 0.6375`；`passivePerHour = 0.06375`；`activePerTraversal = 100`（= 10/h）；`traversalsPerPurchase = 188`；`sessionsPerPurchase = 6`；`ratio = 157×`。
+
+**Example:** 120 / 0.6375 = **188 次遍历**被动；120 / 20 = **6 个会话**（约 12 h）主动。遍历按 10 行走小时计，188 次是**行走时间**，现实日历时间因离线只有 6 h/天而更长。
 
 **边界:**
 
 | 输入 | 结果 |
 |---|---|
-| 被动（纯等待） | 11.37 天/次 |
-| 主动（2h 会话） | 6 次/采购 = 12 h |
-| **主动效率 vs 被动效率** | 10.0/h vs 0.440/h = **23×** |
-| 日 0（背包首次装满） | `(2110−60)/200 = 10.25/天`（首日，非常态） |
+| 被动（纯等待） | **188 次遍历**（每次 10 行走小时） |
+| 主动（2 h 会话） | 6 个会话 = 12 h |
+| **主动效率 vs 被动效率** | 10.0/h vs **0.06375/h** = **157×** |
+| 背包从空开始（第 0 次） | 同上——`n_passive` 恒为 127.5（60 进包不算 0.005），**没有「首日更大」的分支** |
 
-**不变量:** 主动效率恒高于被动一个数量级以上（当前 23×）；若这个比值掉到 5× 以下，Pillar 6 在实践上失效。
+**不变量:** 主动效率恒高于被动一个数量级以上（当前 **157×**）；若这个比值掉到 5× 以下，Pillar 6 在实践上失效。
 
-> **23× 是本系统唯一的「设计证明」。** 概念第 524 行用它论证 Pillar 6 在实践上成立；系统 3 第 142 行用它证明「按出处定价」不可省。任何调价都必须重算这个比值。**实测灵敏度：**把 `PURCHASE_COST` 从 120 改到 60 或 240，比值**完全不变**（仍 23×）——因为价格同时缩放两者的「多少次/采购」。只有改 `OVERFLOW_BATCH` 才动比值：400 → 45×，200 → 23×，100 → 11×，**50 → 6×**。所以**价格是可调的，`OVERFLOW_BATCH` 才是不该轻动的那个**。
+> **157× 是本系统唯一的「设计证明」。** 概念用「主动远高于等待」论证 Pillar 6 在实践上成立；系统 3 用它证明「按出处定价」不可省。任何调价都必须重算。**灵敏度（重算后）：** `PURCHASE_COST` 从 120 改到 60 或 240，比值**完全不变**（价格同时缩放两侧）。**只有 `OVERFLOW_BATCH` 动比值**（批次越大、被动产出越少、比值越高）：400 → 314×、200 → 157×、100 → 78×、50 → 39×。
+>
+> **与 19 的 ~94× 的关系（W-24）。** **同一条公式，只有主动侧假设不同**：本系统用「2 h 会话 20 件」→ 10/h → **157×**；19 用「一次遍历拆满一包 60 件」→ 6/h → **94×**。两者都基于 127.5/遍历 的正确被动侧（0.06375/h）。**旧稿的 23× 已作废**，因为它用 2,110 件/天（被动 0.440/h，高 6.9 倍）。取舍：157× 假设主动玩家每小时拆 10 件，94× 假设 6 件；**Stage A 实测 `ACTIVE_ITEMS_PER_SESSION` 后二选一**（OQ1）。
+>
+> **旧「70.5/天 / 1.7 天」的洞（按新口径）。** 若跨回归物品也按 1.0 拆，一次遍历的 60 件 = 60 essence，对比被动 0.6375/遍历——**主动通道不再是 157× 而是 94×（60/0.6375）**，但更重要的是「等待」侧那 127.5 件本应只给 0.6375、却按 1.0 给成了 60+——**被动收入凭空放大 ~94 倍**，Pillar 6 直接失效。这是按出处定价不可省的量化形式。
 
 ### F3 — 升档的 `k` 上限
 
@@ -349,7 +362,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 
 **若玩家一夜挂机后回来，手动拆掉背包里那 60 件**：按 `carriedOver` 走**溢出通道**（0.005/件），不是 1.0。
 
-**处置**：这 60 件产出 `floor((acc+60)/200)`，通常为 0 或 1。若误按 1.0，日回归玩家约 **70.5 essence/天**，120 采购只需 **1.7 天**——比 11.37 天低一个数量级，Pillar 6 的洞重开（系统 3 第 142 行已量化）。
+**处置**：这 60 件产出 `floor((acc+60)/200)`，通常为 0 或 1。若误按 1.0，一次遍历 = 60 essence，是被动侧（0.6375）的 **~94 倍**，Pillar 6 的洞重开（系统 3 已量化）。
 
 **AC 必须直接测这个场景**，因为它是本系统最容易被"顺手写成 1.0"的地方。
 
@@ -404,7 +417,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | 系统 | 硬/软 | 接口 | 双向一致？ |
 |---|---|---|---|
 | **3** item-and-affix-model | **硬** | `overflowYield`、`manualDismantleValue`；`spec` 定义；`makeItem` | ✅ 系统 3 第 177 / 410 / 504 行已列本系统并裁决唯一写者 |
-| **9** loot-and-auto-pickup | **硬** | 掉落产出的件数 | ✅ 系统 9 已列 |
+| **9** loot-and-auto-pickup | **硬** | 掉落产出的件数 + **`filteredOut`（被过滤掉的件数，按 0.005/件进溢出通道）** | ✅ 系统 9 已列并回指（C-4 后接口补全） |
 
 **下游（4 个，全部未有 GDD）**：
 
@@ -433,8 +446,8 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 
 | 义务 | 若未履行 |
 |---|---|
-| 系统 19 必须传对 `n` 与 `provenance` | 跨回归物品按 1.0 拆，Pillar 6 的洞重开 |
-| 系统 18 必须只调一次 | 双记 |
+| 系统 19 必须传对 `n` 与 `provenance`（且 `n` **含** `filteredOut`，不是只管溢出） | 跨回归物品按 1.0 拆，Pillar 6 的洞重开；漏 `filteredOut` 则被过滤件数静默蒸发 |
+| 系统 18 必须**每个掉落事件只调一次**，`n` = 溢出 + `filteredOut` 之和 | 拆成两次调用会改变累加器余数（路径相关），破坏离线/在线 parity |
 | 系统 21 必须显示 `value` 而非自己累加 | 两个余额 |
 | 系统 25 必须明示「升档不升破甲」 | 玩家付费后落空 |
 
@@ -456,7 +469,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | 值 | 属性 | 为什么不是旋钮 |
 |---|---|---|
 | 扁平计价 | 系统 3 R8 冻结 | 按形状给价会把拆解变成第二套判断 |
-| 按出处定价 | Pillar 6 机制 | 去掉它 70.5/天，洞重开 |
+| 按出处定价 | Pillar 6 机制 | 去掉它被动收入 ×94，洞重开 |
 | 整数累加器 | 复现性要求 | 浮点会破坏 `structuredClone` 往返 |
 | 升档不升 PEN | 用户裁定 | 升了就把深破甲变成可购买 |
 | 本系统是唯一写者 | 系统 3 第 410 行 | 两个写者 = 两个余额 |
@@ -465,7 +478,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 
 | 配对 | 交互 |
 |---|---|
-| **`OVERFLOW_BATCH` ↔ Pillar 6** | 它是**唯一**能改变主动/被动比值的旋钮（实测：400→45×、200→23×、100→11×、50→6×）。`PURCHASE_COST` 改多少都不动比值。 |
+| **`OVERFLOW_BATCH` ↔ Pillar 6** | 它是**唯一**能改变主动/被动比值的旋钮（重算：400→314×、200→157×、100→78×、50→39×）。`PURCHASE_COST` 改多少都不动比值。 |
 | **`PURCHASE_COST` ↔ 概念第 68 行** | 概念要求玩家在「现在花 vs 攒着」之间犹豫。成本太低就没有这个犹豫。 |
 | **`MAX_KBOOST` ↔ 系统 3 R4** | `kBoost` 让低稀有度能到达高 `k`，但**永不到达高 PEN**——这两条必须一起读，否则会误以为升档能替代传奇。 |
 | **`MANUAL_DISMANTLE_THIS_SESSION` ↔ E1** | 提高这个值只对**本会话**物品生效；跨回归物品永远走 0.005。 |
@@ -475,11 +488,11 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | 时长 | 箱数/essence | 来源 |
 |---|---|---|
 | 8 h 被动 | `703 件 → floor(703/200) = 3` essence + 余 103 | 概念推导 |
-| 24 h 被动 | `10.55` | 概念第 521 行 |
+| 一次遍历被动 | `0.6375` | 系统 9 R3（187.5 件） |
 | 一次 2h 主动会话 | `≈20` | 概念第 522 行 |
-| 120 采购（被动） | **11.37 天** | 概念第 521 行（11.7 是首日数） |
+| 120 采购（被动） | **188 次遍历** | F2（行走时间，非日历天） |
 | 120 采购（主动） | **6 会话 ≈ 12 h** | 概念第 522 行 |
-| 主动/被动比值 | **23×** | 概念第 524 行 |
+| 主动/被动比值 | **157×**（19 口径为 94×） | F2 / 19 |
 
 ## Visual/Audio Requirements
 
@@ -545,16 +558,16 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | `game-concept.md` | 68 | 「现在花 vs 攒着给后面更好的」← 定价必须让人犹豫 |
 | `game-concept.md` | 78 | 拆解掉落 → essence，唯一可兑换资源 ← 定位 |
 | `game-concept.md` | 182 | 免费 respec 的理由（单机、无货币）← 与本系统的付费形成对照 |
-| `game-concept.md` | 390 / 514 | 2,110 件/天 ← F2 的 `LOOT_DAILY_RATE` |
-| `game-concept.md` | 513 / 521–524 | 0.005 / 1.0 / 120 / 11.7 天 / 23× ← F2 与校准表 |
+| `game-concept.md` | 390 / 514 | 2,110 件/天是**玩具跑实测**（quota 论证用，第 403/468 行），**不是经济基准**；经济基准已改为每次遍历 187.5 件（系统 9 R3） |
+| `game-concept.md` | 513 / 521–524 | 0.005 / 1.0 / 120（价格不变）；天数与比值已按 W-24 重算，概念侧仍待同步 |
 | `game-concept.md` | 526 | 整数累加器，禁浮点 ← R2 |
 | `game-concept.md` | 585 | 「升档 / 定向买词条，不做随机 reroll」← R4 / R5 |
 | `game-concept.md` | 588 | 面板必须给标量 ← UI |
 | `game-concept.md` | 676 | Boss 箱与 essence 是唯一过关的路 ← 水槽的定位 |
 | `item-and-affix-model.md` | R8 / F5 | 扁平计价 + 按出处 ← R1 |
 | `item-and-affix-model.md` | 410 | 本系统是 `essence.value` / `accumulator` 的唯一写者 ← R7 |
-| `item-and-affix-model.md` | 142 | 按出处定价的量化（70.5/天 vs 1.7 天）← R3 / E1 |
-| `item-and-affix-model.md` | 418 | 稳态 2,110 不是 2,050 ← F2 |
+| `item-and-affix-model.md` | 142 | 按出处定价的量化（误按 1.0 → 被动 ×94）← R3 / E1 |
+| `item-and-affix-model.md` | 418 | 已按 W-24 改为每次遍历口径 ← F2 |
 | `item-and-affix-model.md` | F4 / 296–305 | `rarity` 是哈希输入 ← **R4 不能改 `rarity` 的理由** |
 | `item-and-affix-model.md` | R4 | `PEN_MAX_POINTS = [0,0,6,12]` ← R4 / R5 的上限 |
 | `item-and-affix-model.md` | R5 | 分配点数必须恰好 24 ← R5 的校验 |
@@ -575,7 +588,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | 义务 | 若未履行的后果 |
 |---|---|
 | 系统 19 必须传对 `provenance` | Pillar 6 的洞重开 |
-| 系统 18 必须只调一次 | 双记 |
+| 系统 18 必须**每个掉落事件只调一次**，`n` = 溢出 + `filteredOut` 之和 | 拆成两次调用会改变累加器余数（路径相关），破坏离线/在线 parity |
 | 系统 25 必须明示「升档不升破甲」 | 玩家付费后落空 |
 | 系统 25 不得显示累加器催促进度 | 让玩家觉得等待有价值 |
 
@@ -591,7 +604,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | **AC2** | `(0, 199)` → `{0, 199}` | 边界 |
 | **AC3** | `(0, 200)` → `{1, 0}` | 边界 |
 | **AC4** | `(150, 30)` 然后 `(180, 30)` → 合计 **1**，不是 2 | 单写者验证 |
-| **AC5** | `(110, 2110)` → `{11, 20}` | 字面量 |
+| **AC5** | `(110, 200)` → `{1, 110}` | 字面量 |
 | **AC6** | 一条 `n` 序列的总产出 = 一次性传入同一总量 | 不变量 |
 | **AC7** | remainder 恒在 `[0, 199]` | 类型 |
 | **AC8** | 源码不含浮点 `0.005` 的算术（只用整数除法与取模） | `grep` |
@@ -602,7 +615,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 |---|---|---|
 | **AC9** | `thisSession` 物品 → 1.0/件 | 字面量 |
 | **AC10** | `carriedOver` 物品 → **走累加器**（0.005/件），不是 1.0 | 字面量 |
-| **AC11** | 60 件跨回归物品误按 1.0 时，日产出会到 ~70.5——**回归测试必须钉住不是 1.0** | E1 |
+| **AC11** | 60 件跨回归物品误按 1.0 时，产出是被动侧（0.6375/遍历）的 ~94 倍——**回归测试必须钉住不是 1.0** | E1 |
 | **AC12** | 本会话拾取、本会话拆解 → 1.0（E2） | 字面量 |
 
 ### C 组 — 水槽（R4、R5、F3）
@@ -638,6 +651,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | **AC29** | 本系统不调用 `Math.random` / `Date.now` / RNG | `grep` |
 | **AC30** | 同输入恒同输出 | 纯度 |
 | **AC31** | 本系统不生成新 `Item`（只改已有） | `grep` + 人工 |
+| **AC32** | `applyOverflow(essence, n, 'carriedOver')` 的 `n` **含 `filteredOut`**：GIVEN 一次掉落事件「进包溢出 30 + `filteredOut` 30」、`acc = 150`，THEN **一次调用**给 `n = 60` → `{essence: 1, remainder: 10}`。同一数据若拆成两次调用（30、30）则结果不同——断言实现只调一次 | 字面量 + 调用计数（C-4） |
 
 ### 明确不被验收的东西
 
@@ -655,7 +669,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 
 | # | 问题 | 阻塞什么 | 何时能答 |
 |---|---|---|---|
-| **OQ1** | **`ACTIVE_ITEMS_PER_SESSION = 20` 是概念里的估计，不是实测。** 23× 比值完全依赖它。若实测是 10，比值降到 12×；若是 40，升到 46×。 | Pillar 6 在实践上是否成立 | Stage A 实测 |
+| **OQ1** | **`ACTIVE_ITEMS_PER_SESSION = 20` 是概念里的估计，不是实测。** 157× 比值完全依赖它。若实测是 10，比值降到 78×；若是 40，升到 314×。**它也是 13（157×）与 19（94×）两个口径分歧的唯一来源**——实测后须二选一。 | Pillar 6 在实践上是否成立 | Stage A 实测 |
 | **OQ2** | **`spec` 的字节预算是否需要系统 19 重新推导？** 系统 19 的背包上限推导用过「约 68 码元/件」，现在是 ~74（未指定）/ ~124（已指定）。60 格仍是 4.7 KB，**看起来没问题**，但没有正式重算。 | 系统 19 的上限论证 | 系统 19 设计时（X4） |
 | **OQ3** | **升档是否该有次数上限（`MAX_KBOOST = 3`）之外的稀有度上限？** 当前 rare 升 3 次等价于 legendary 的 `k` 选择权，但便宜 360 而非掉落。是否让「升档到 k=4」比「掉落传奇」更划算？ | 掉落猎 vs 建造的经济平衡 | Stage A |
 | **OQ4** | **`PURCHASE_COST` 在升档与定向之间是同一个 120。** 它们价值不同（升档永久放宽上限，定向只改一次分配），同一个价格可能不合理。 | 两种水槽的相对价值 | Stage A |

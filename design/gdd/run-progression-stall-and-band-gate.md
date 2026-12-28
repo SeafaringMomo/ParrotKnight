@@ -31,13 +31,11 @@
 
 MVP 是 15 层、Boss 在 5 / 10 / 15——**整局恰好只有 3 次检验**。所以「一次缺席最多 3 次检验」在 MVP 里**永远不会约束任何东西**：打赢了就走到底（第 15 层是终点），打输了缺席就结束（见 R3）。
 
-| 场景（全胜，从第 1 层起） | 缺席时长 | 到达层（N=3） | 检验次数 | 停止原因 |
-|---|---|---|---|---|
-| | 8 h | 13 | 2 | 时间耗尽 |
-| | 12 h | 15 | 3 | 通关（`floor-cap`） |
-| | 24 h | 15 | 3 | 通关（`floor-cap`） |
-| | 72 h | 15 | 3 | 通关（`floor-cap`） |
-| | 168 h | 15 | 3 | 通关（`floor-cap`） |
+| 场景（全胜，从第 1 层起） | 缺席时长 | 实际计入（D-3） | 到达层（N=3） | 检验次数 | 停止原因 |
+|---|---|---|---|---|---|
+| | 8 / 12 / 24 / 72 / 168 h | **6 h** | **10** | 2 | 时间耗尽（钳制在 6 h） |
+
+> **D-3 之后，这一列全塌成一行。** 6 h 上限让任何缺席都推进 9 层到第 10 层（标称 40 min/层），所以**单次缺席永远到不了 `floor-cap`**——旧表那种「12 h 以上一夜通关」在 D-3 后不可能。`floor-cap` 只在**第二次缺席**（从第 11 层起）才能触达。
 
 **这个上限不是为 MVP 写的，是为 Alpha 的 100 层写的。** 在 100 层（Boss 每 5 层、共 20 个）里，24 小时缺席能跑 36 层 = 7 次检验，**`N = 3` 立刻变成唯一的刹车**。
 
@@ -59,12 +57,12 @@ MVP 是 15 层、Boss 在 5 / 10 / 15——**整局恰好只有 3 次检验**。
 **玩家时刻**：早上打开游戏，看到的是：
 
 ```
-昨晚走到了第 13 层，打赢了 2 个 Boss，时间用完了，停在那里。
+昨晚走到了第 10 层，打赢了 2 个 Boss，时间用完了，停在那里。
 ```
 
 而不是「昨晚走了多少我完全不知道」或「你已经被卡住 6 次了」。**停下的位置本身就是一条信息**——它告诉玩家「你的答案能走这么远」。
 
-> **这句话里「时间用完了」是本修订补上的。** 8 小时缺席从第 1 层起推进 12 次、**到达第 13 层**（打赢 Boss 5 和 Boss 10，第三个 Boss 在第 15 层、还没到），它停下的原因是**时钟**，不是墙、不是连败。旧的 `stopReason` 五值枚举没有这一项，只能报 `'none'`（=「还在推进」），于是这句晨报根本无法生成。**`'time-expired'` 归系统 18 的 outcome（见 R5 与 18 的接口），不归本系统的无时钟纯函数**——本系统仍是纯整数/布尔字段、不读时钟。
+> **这句话里「时间用完了」是本修订补上的。** 一次 6 h 缺席（D-3 钳制后）从第 1 层起推进 9 次、**到达第 10 层**（打赢 Boss 5 和 Boss 10，第三个 Boss 在第 15 层、还没到），它停下的原因是**时钟**，不是墙、不是连败。旧的 `stopReason` 五值枚举没有这一项，只能报 `'none'`（=「还在推进」），于是这句晨报根本无法生成。**`'time-expired'` 归系统 18 的 outcome（见 R5 与 18 的接口），不归本系统的无时钟纯函数**——本系统仍是纯整数/布尔字段、不读时钟。
 
 **为什么本系统的幻想是「停得对」而不是「走得快」**：走得快是系统 10 的（每层 40 分钟）和系统 18 的（怎么推进）。本系统唯一的表达是**停在哪里，以及为什么停**。
 
@@ -101,10 +99,13 @@ progression = {
   consecutiveBossLosses: 0 … STALL_THRESHOLD,   # 在阈值处钳制，见 R3
   checksThisAbsence: 0 … MAX_BOSS_CHECKS_PER_ABSENCE,
   cleared: boolean,           # 打赢 Boss 15 才为 true（见 R7）
+  lastFailureAxes: DiagnosisScalar | null,      # W-14：上一次判败的诊断标量，供 21 在 stalled 早晨报「差多少」
 }
 ```
 
-`FLOOR_COUNT = 15`（系统 4，**派生自楼层表行数**，不是独立常量）。**线上循环与离线模拟（18）都只调本系统写这四个字段**；任何地方再出现一个 `losses` 计数器都是缺陷。
+`FLOOR_COUNT = 15`（系统 4，**派生自楼层表行数**，不是独立常量）。**线上循环与离线模拟（18）都只调本系统写这五个字段**；任何地方再出现一个 `losses` 计数器都是缺陷。
+
+> **`lastFailureAxes` 是本轮新增的第五个字段（W-14，2026-12-25）。** 18 的 X9 与 21 的 `fromLastAbsence` 都读它，但**旧稿的 `progression` 只有四个字段**——两处消费、零处产出。它是 `progression` 的字段，所以本系统（唯一写者）必须持有它：`recordOfflineCheck(passed=false)` 时写入该次的 `DiagnosisScalar`，`passed=true` 时清空，`resetAbsence` 不动它（它描述的是「上一次判败」，跨缺席保留）。**这是存档字段新增，走系统 1 的迁移链**（与 `cleared` 的 X5 同一类）。避免 18 在 `stalled` 早晨从无处取 `failedAxes`。
 
 > **`cleared` 是本修订新增的第四个字段。** 三个成规模字段区分不了「已到第 15 层、Boss 15 还活着、应再打」与「已打赢 Boss 15、通关」——两者都是 `{floor: 15, …}`。没有 `cleared`，`floor-cap`（通关）与「停在 15 层等 Boss」就无法区分，且一次 10 小时缺席恰好在第 15 层停住时会误报「已通关」。**信封改动记为对系统 1 的 X5（本修订新增，需系统 1 批准）。** 它取代了原先预留给 `lastBossId` 的位置——后者经证可实现无需持久化（见 OQ3）。
 
@@ -174,7 +175,7 @@ StopReason = 'none' | 'boss-lost' | 'check-budget' | 'floor-cap' | 'stalled'
 
 **每一个值都必须能被玩家看见。** 一个停机理由如果说不出来，玩家就分不清「卡住了」和「出 bug 了」。
 
-> **`'time-expired'` 不在这个枚举里——它归系统 18。** 8 小时缺席走到第 13 层后因时钟耗尽而停，`stopReason` 五值枚举没有一个能表达它（`'none'` 意为「还在推进」，是谎报）。**但本系统不读时钟（AC24），一个不读时钟的纯函数不可能知道时间用完。** 因此正确的位置是**缺席的拥有者系统 18**：18 在自己每一步问 `canWalk()`，遇到 `'none'` 但时间已到时，自行产出 `'time-expired'`，并把 `{progression, stopReason | 'time-expired'}` 作为 `AbsenceOutcome` 交给系统 21。**本系统仍是纯函数、仍无时钟；21 读的是 18 的 outcome，不是本系统的 `stopReason`。** 见 R8 与 Cross-References X5。
+> **`'time-expired'` 不在这个枚举里——它归系统 18。** 6 h 缺席走到第 10 层后因时钟耗尽而停，`stopReason` 五值枚举没有一个能表达它（`'none'` 意为「还在推进」，是谎报）。**但本系统不读时钟（AC24），一个不读时钟的纯函数不可能知道时间用完。** 因此正确的位置是**缺席的拥有者系统 18**：18 在自己每一步问 `canWalk()`，遇到 `'none'` 但时间已到时，自行产出 `'time-expired'`，并把 `{progression, stopReason | 'time-expired'}` 作为 `AbsenceOutcome` 交给系统 21。**本系统仍是纯函数、仍无时钟；21 读的是 18 的 outcome，不是本系统的 `stopReason`。** 见 R8 与 Cross-References X5。
 
 **R6 — `level_cap` 只封 XP，不阻推进。**
 
@@ -232,7 +233,8 @@ createProgressionRules(floorTable, tuning) -> {
   walkStep(progression) -> progression'  # 非 Boss 层且未通关时 floor+1；否则原样返回
   recordOfflineCheck(progression, passed) -> { progression', stopReason }   # 离线，checks = min(checks+1, N)
   recordManualAttempt(progression, passed) -> { progression', stopReason }  # 在线，checks 不变
-  canWalk(progression)   -> boolean    # 离线自动推进是否继续（受 stalled 约束）
+  canWalk(progression)   -> boolean    # 离线自动推进是否继续（受 stalled + check-budget + cleared 约束）
+  isStalled(progression) -> boolean    # 只回答「是否 5 连败停滞」：consecutiveBossLosses >= stallThreshold
   maySubmit(progression) -> boolean    # 玩家是否可手动提交（stalled 不阻止，只封离线；非 Boss 层不得提交）
   resetAbsence(progression) -> progression'   # checksThisAbsence = 0
   stopReason(progression) -> StopReason       # 派生：stalled / floor-cap / check-budget / none
@@ -332,9 +334,10 @@ maySubmit(p) = not p.cleared            # stalled 不阻止手动提交；通关
 |---|---|---|
 | **18** offline-simulation | **硬** | `canWalk()` / `walkStep()` / `recordOfflineCheck()` / `resetAbsence()`；并把 `stopReason` 与本系统 `'time-expired'` 合成 `AbsenceOutcome` 给 21 |
 | **21** return-summary-panel | **软** | 18 给的 `AbsenceOutcome`（`stopReason` 或 `'time-expired'`）、`floor` |
-| **9** loot-and-auto-pickup | **硬**（C-13 新增） | `canWalk()` 一个纯谓词：`false` 时常规掉落为零 |
+| **9** loot-and-auto-pickup | **硬**（C-13 新增，N-B 收窄） | `isStalled()` 纯谓词：`true`（5 连败）时常规掉落为零。**不是 `canWalk`** |
+| **11** chest-system | **硬**（N-C 新增） | `isStalled()` 纯谓词：`true` 时宝箱停止累积 |
 
-> **`canWalk` 现在是 Pillar 6 的执行点，不只是离线的门（C-13，2026-12-25）。** 旧稿里 `canWalk` 只决定「离线还走不走」；现在系统 9 也读它——队伍卡在墙前时**常规掉落停止，只有 Boss 箱能带来新形状**。这是「等更久在决定墙的那个维度上收益为零」的唯一实现方式。**本系统不需要知道 9 存在**：它只是被多一个调用方读取一个纯谓词，`consecutiveBossLosses` 的语义一字未改。
+> **`isStalled` 现在是 Pillar 6 的执行点，不只是离线的门（C-13 + N-C，2026-12-25）。** 旧稿说「9 读 `canWalk`」，**但 `canWalk` 混了 `check-budget` 与 `floor-cap`**：用它当掉落门会让未停滞的玩家在检验预算用尽时断掉落、让通关玩家也断掉落。现在 9（战斗掉落）与 11（宝箱累积）都只读更窄的 `isStalled`，于是**卡在墙前时两条水龙头一起关，只有 Boss 箱能带来新形状**——这才是「等更久在决定墙的那个维度上收益为零」的完整实现。**本系统不需要知道 9/11 存在**：被两个下游读一个纯谓词，`consecutiveBossLosses` 的语义一字未改。
 
 **本系统要求上游做的**：
 
@@ -372,6 +375,8 @@ canWalk(p) = p.floor <= FLOOR_COUNT
 ```
 
 > **第一项是 `<=`，不是 `<`（2026-12-10 复审修正）。** 第 15 层**是 Boss 15 的竞技场**，到达 15 层不等于通关——Boss 15 仍须检验（R7）。若写 `<`，`15 < 15` 为假，离线驱动器在第 15 层前就停下、永远不做 Boss 15 检验，`cleared` 只能靠手动，**离线不可通关**；Overview 的「12 h/24 h → 通关」行（第 36–39 行）也随之不可达。写成 `<=` 后 `{floor 15, losses<5, checks<3, cleared:false} → true`，语义是「竞技场已到、还有一次检验待做」。写侧不变量 `floor ≤ FLOOR_COUNT`（R7）保证该条件在合法状态下恒真，`<=` 因此等价于删去 floor 项、仅靠 `NOT cleared`；保留它只是为了对损坏存档（`floor > 15`）仍返回 false。
+
+> **`isStalled` 是 9 与 11 的共享门，且它 ≠ `canWalk`（N-B / N-C，2026-12-25）。** `canWalk` 把「停滞」与「本次缺席检验用尽（`check-budget`）」「已通关（`floor-cap`）」混在一个谓词里；9 的掉落门（R3b）与 11 的宝箱累积门（R1）只该认**停滞**。所以本系统额外暴露 `isStalled(p) = p.consecutiveBossLosses >= stallThreshold` 这个更窄的纯谓词。用它而非 `canWalk` 是两条下游规则的**唯一正确门**——用 `canWalk` 会让未停滞但预算用尽的玩家、以及通关后想继续玩的玩家意外断掉落/断箱。
 
 **四个条件全部为真才继续。** 任一为假 → 停，并按 R5 给出理由。**`maySubmit(p) = NOT p.cleared` 是独立的第二个谓词**（手动提交只受通关阻止，不受 `stalled` 阻止，见 R8）。
 
@@ -475,27 +480,29 @@ bossChecks       = count(f in BOSS_FLOORS where startFloor <= f <= clearedThroug
 
 **Example:** 24 h 从第 1 层 → `1 + floor(24 × 60 / 40) = 37`，封顶到 15 → **第 15 层**，`bossChecks(15) = 3`（第 5、10、15 层）。
 
-> **`FLOOR_MINUTES = 40.0` 是标称值，不是常量。** 系统 10 的 `floorTimeSec` 在 36.7–48.0 min 间随战斗时长浮动。8 h 缺席从第 1 层起在 48 min/层时只到**第 11 层**、在 36.7 min/层时到**第 14 层**——8 h 行的「13」是 40 标称值，**不稳健**。12 h 行在任何层时间下都跑完 MVP（720/48 = 15 层）。F3 的全部「层数」都是 40.0 标称下的值，标注为标称；AC 的验证列写「重算 F3」而非「字面」。
+> **`FLOOR_MINUTES = 40.0` 是标称值，不是常量。** 系统 10 的 `floorTimeSec` 在 36.7–48.0 min 间随战斗时长浮动。6 h 缺席从第 1 层起：48 min/层 → **第 8 层**、40 标称 → **第 10 层**、36.7 min/层 → **第 10 层**——「第 10 层」是 40 标称值，标注为标称；AC 的验证列写「重算 F3」而非「字面」。
 >
-> **本修订里层数为何全都 +1。** `absenceDepth` 现在收 `startFloor`、返回的是**到达的层号**（`startFloor + 推进次数`）。从第 1 层起，满 8 h 推进 12 次、落在**第 13 层**——旧文报 12，把「推进了几层」和「层号」混为一谈。下表所有「层」都是到达的层号，「时间可走」是 15 层封顶前的标称深度。
+> **层数是「到达的层号」（`startFloor + 推进次数`），不是「推进了几层」。** 下表所有「层」都是到达的层号。**D-3 之后「时间可走」被 6 h 钳制封顶**，所以不再有「未钳制的标称深度」这一列——见下方合并后的表。
 
 **The table that matters** (all-pass, MVP 15 floors, **从第 1 层起**):
 
-| 缺席 | 时间可走（标称） | 实际到层（N=3） | 检验 | `N=3` 生效？ | `N=2` 生效？ |
-|---|---|---|---|---|---|
-| 8 h | 13 | 13 | 2 | ❌（时间耗尽在第 13 层） | **✅ 停在第 11 层** |
-| 12 h | 19 | 15 | 3 | ❌（跑完 MVP → `floor-cap`） | **✅ 停在第 11 层** |
-| 24 h | 37 | 15 | 3 | ❌（跑完 MVP → `floor-cap`） | **✅ 停在第 11 层** |
-| 72 h | 109 | 15 | 3 | ❌（跑完 MVP → `floor-cap`） | **✅ 停在第 11 层** |
-| 168 h | 253 | 15 | 3 | ❌（跑完 MVP → `floor-cap`） | **✅ 停在第 11 层** |
+> **D-3（6 h 上限）改变了本表的读法：任何缺席都先被系统 20 钳到 `IDLE_GAIN_CAP_SEC = 21600`。** 所以 8 h / 12 h / 24 h / 72 h / 168 h **全部等价于 6 h**，下表合并为一行。旧表用未钳制的时长算「时间可走」，在 D-3 之后是**玩家永远到不了的**行。
 
-**结论：`N = 3` 在 MVP 里永不生效；`N = 2` 在 8 h 起就生效（不等 12 h）。** 见 Overview 与 OQ1。**「实际到层」列是 N=3 下的结果；N=2 下它是第 11 层（赢下 Boss 10、预算用尽）。** 这张表两列必须分开读。**另请注意：12 h 以上，全胜缺席一整夜就跑完整个 15 层 MVP**——它是 `floor-cap` 结束，不是 `time-expired`。这正是 Pillar 2 在工作（路自己走到头），也意味着停滞只可能通过一次**结束缺席的失败**出现。
+| 缺席 | 实际计入 | 推进次数（标称 40 min/层） | 实际到层（N=3） | 检验 | `N=3` | `N=2` |
+|---|---|---|---|---|---|---|
+| **任意 ≥ 6 h**（8/12/24/72/168 h） | **6 h（21600 s）** | 9 | **10** | 2（B5、B10） | 停在第 **10** 层（`time-expired`） | **停在第 11 层**（赢下 B10 后 `check-budget`） |
+
+> **层数随层时长浮动（标称值不稳健）。** 6 h = 21600 s：**36.7 min/层 → 9 次 → 第 10 层**；**40.0 min（标称）→ 9 次 → 第 10 层**；**48.0 min/层 → 7 次 → 第 8 层（只到 B5 一次检验）**。所以「第 10 层」是标称值，AC 的验证列写「重算 F3」。
+
+**结论：`N = 3` 在 MVP 里永不生效；`N = 2` 在第一次缺席就生效。** 见 Overview 与 OQ1。**一次 6 h 缺席到第 10 层（N=3）或第 11 层（N=2）；第二次缺席从第 11 层起，再过 9 次推过第 15 层并打 Boss 15** —— 所以「两次回归才能摸到 Boss 15」正是 D-3 要的样本量（≥ 2 次回归），而**离线仍然打得到 Boss 15**（Pillar 2 的「离线能打完 Boss 时允许」成立）。这与旧表的「12 h 以上一夜通关」不同：现在任何单次缺席都到不了 Boss 15。
+
+**D-3 之前**（旧表，已作废，留作对照）：未钳制时 8 h → 第 13 层、12 h 以上 → 一夜跑完 15 层。**那是一夜通关，样本量 = 1，正是 D-3 要消除的局面。**
 
 **Alpha 的形状**（100 层，Boss 每 5 层，共 20 个）：
 
 | 缺席 | 时间可走 | 检验（未截） | `N=3` 把队伍停在哪 |
 |---|---|---|---|
-| 8 h | 13 | 2 | 不触发（时间耗尽，第 13 层） |
+| 6 h（任意 ≥6h） | 10 | 2 | 不触发（时间耗尽，第 10 层） |
 | 12 h | 19 | 3 | **触发，停在第 16 层**（打赢 Boss 15 后「先移后查」） |
 | 24 h | 37 | 7 | **停在第 16 层**（7 次被截到 3） |
 | 72 h | 109 → 封顶 100 | **20** | **停在第 16 层** |
@@ -774,6 +781,7 @@ absencesToStall = ceil(5 / 1) = 5
 | **AC3** | `{floor 15, losses 0, checks 0, cleared false}` → `canWalk = true`（**到达第 15 层不是通关，Boss 15 仍须打**） | 字面 |
 | **AC4** | `{floor 10, losses 5, checks 0, cleared false}` → `canWalk = false`, `stalled`；**但 `maySubmit = true`** | 字面 |
 | **AC5** | `{floor 10, losses 5, checks 3, cleared false}` → `stalled`（**优先级高于 `check-budget`**） | 字面（E7） |
+| **AC5b** | `isStalled` **只**看连败：`{losses 4, checks 3}` → `isStalled = false`（虽 `canWalk = false`）；`{losses 5, checks 0}` → `true`；`{losses 0, cleared true}` → `false`（虽 `canWalk = false`）。证明 9/11 的共享门与 `canWalk` 在至少三处不同 | 边界（N-B/N-C） |
 | **AC6** | `{floor 14, losses 4, checks 2, cleared false}` → `true` | 边界 |
 | **AC7** | 在 `floor∈[1,15]`、`losses∈[0,6]`、`checks∈[0,4]`、`cleared∈{false,true}` 上有界枚举：`stopReason(p) ∈ {'none','check-budget','floor-cap','stalled'}`（**F2 不产出 `'boss-lost'`**；事件性理由单独测，见 AC10） | 不变量（有界域） |
 | **AC8** | 在 F2 的状态域内（排除 `boss-lost` 事件路径）：`stopReason(p) = 'none' ⟺ canWalk(p) = true`，双向都测 | 不变量（有界域） |
@@ -831,7 +839,7 @@ absencesToStall = ceil(5 / 1) = 5
 |---|---|---|
 | **AC31** | **（系统 18 集成，标 DEFERRED-18）** 每个缺席在首个 `canWalk()` 之前恰好调用一次 `resetAbsence()`；以 `checksThisAbsence = 2` 存档后，下一次缺席开始时为 0 | 集成（18） |
 | **AC32** | `stalled`（`losses = 5`）时有出口：`maySubmit` 为真，一次手动赢使 `losses = 0` 且 `canWalk` 恢复为真。**注意 `f=15` 时该恢复须结合 AC27（手动赢在 15 层置 `cleared`）**，而非笼统「canWalk 恢复」——15 层清完是 `floor-cap` 不是继续走 | 字面（R4/R8） |
-| **AC33** | **（系统 18 集成，标 DEFERRED-18）** 8 h 缺席从第 1 层走到第 13 层（`floorTimeSec=2400` 时；2200–2880 时为第 11–14 层，故稳定断言是「`stopReason(p)` 全程 `'none'`、`AbsenceOutcome='time-expired'`」而非具体楼层），时间用尽时 18 的 `AbsenceOutcome` 为 `'time-expired'`（不是 `'none'`，本系统枚举不扩） | 集成（18） |
+| **AC33** | **（系统 18 集成，标 DEFERRED-18）** 6 h 缺席（21,600 s，D-3 钳制后）从第 1 层走到第 10 层（`floorTimeSec=2400` 时；2200–2880 时为第 8–10 层，故稳定断言是「`stopReason(p)` 全程 `'none'`、`AbsenceOutcome='time-expired'`」而非具体楼层），时间用尽时 18 的 `AbsenceOutcome` 为 `'time-expired'`（不是 `'none'`，本系统枚举不扩） | 集成（18） |
 | **AC34** | **（本次修订新增）** `walkStep(p)`：非 Boss 层且 `floor < floorCount` 且 `!cleared` → `floor+1`；Boss 层、第 15 层、已通关 → 原样返回。例：`{floor 4}` → `{floor 5}`；`{floor 5}` → `{floor 5}`；`{floor 15, cleared:false}` → `{floor 15}` | 字面（R8） |
 | **AC35** | **（本次修订新增）** 常数注入：`createProgressionRules(floors(15), {maxBossChecksPerAbsence:2, stallThreshold:5})` 可使 AC17 的 `N=2` 行为在不动源码的情况下成立；两个旋钮从 `data/config.json` 读入，模块内无硬编码 3/5 | 字面（R8） |
 

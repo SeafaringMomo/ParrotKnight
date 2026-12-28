@@ -72,7 +72,7 @@ No FIFO, no "push out the lowest rarity", no eviction order. **The bag holds onl
 
 > **This ruling dissolves X13.** System 3 line 497's suggested order (lowest rarity → smallest `affixSeed` → oldest) **no longer needs to exist** — not because it was wrong, but because **there is no eviction**. That is a stronger resolution than picking a safe order: any shape-based eviction deletes Boss 5's answer; with no eviction there is no such path at all.
 
-> **The cost must be written down (economy-designer).** No eviction means overflow is `max(0, passed − 60)`, about **127.5 items** per traversal. Switching to "admit and push out the oldest" pushes overflow towards 187.5 and **drops system 13's active/passive ratio from 23× to about 12×**, loosening Pillar 6 by half. R2 is a precondition for that ratio holding, not an implementation detail.
+> **The cost must be written down (economy-designer).** No eviction means overflow is `max(0, passed − 60)`, about **127.5 items** per traversal. Switching to "admit and push out the oldest" pushes overflow towards 187.5 and **drops system 13's active/passive ratio from 94× to about 50×** (passive doubles → ratio halves), loosening Pillar 6 by half. R2 is a precondition for that ratio holding, not an implementation detail.
 
 **R3 — Overflow: the count goes to system 13, written once per event.**
 
@@ -97,7 +97,7 @@ provenance = (item.pickedAt === currentSessionId) ? thisSession : carriedOver
 - `thisSession` → manual dismantle at **1.0/item**
 - `carriedOver` → the **0.005/item** integer accumulator
 
-> **⚠ This system cannot obtain `currentSessionId` (X2).** The envelope's `session` slice (`lastSeenAt`) belongs to **system 20** (`state-envelope-and-migrations.md:125`), which is undesigned. This file only **declares the interface**; it does not invent a session concept of its own — the envelope's principle is one concept, one source. Until it lands, **degrade to all-`carriedOver`** (F4); do **not** approximate with `meta.savedAt`, which makes "refresh the page" a new session and lets a returning player dismantle 60 items at 1.0 each, **reopening Pillar 6's hole exactly** (system 13 line 142: a 120-essence purchase in 1.7 days). In the degraded state the active channel is temporarily off and the game remains playable — a deliberate trade, not an oversight.
+> **⚠ This system cannot obtain `currentSessionId` (X2).** The envelope's `session` slice (`lastSeenAt`) belongs to **system 20** (`state-envelope-and-migrations.md:125`), which is undesigned. This file only **declares the interface**; it does not invent a session concept of its own — the envelope's principle is one concept, one source. Until it lands, **degrade to all-`carriedOver`** (F4); do **not** approximate with `meta.savedAt`, which makes "refresh the page" a new session and lets a returning player dismantle 60 items at 1.0 each, **reopening Pillar 6's hole exactly** (system 13: passive income inflated ~94×). In the degraded state the active channel is temporarily off and the game remains playable — a deliberate trade, not an oversight.
 
 **R6 — No RNG.**
 
@@ -193,7 +193,7 @@ perTraversalOverflow = perTraversalGenerated − capacity = 187.5 − 60 = 127.5
 
 This 127.5 is system 13's `n`. `127.5 / OVERFLOW_BATCH(200) = 0.6375` essence per traversal — identical to system 9's E2.
 
-> **Why this number is Pillar 6's switch.** `OVERFLOW_BATCH` is the only knob that moves the active/passive ratio (system 13: 400→45×, 200→23×, 50→6×), and its **input `n` is produced here**. If R2 became "push out the oldest", `n` would approach 187.5 and the ratio would fall to about 12×. **This system's rules decide whether that 23× is real.**
+> **Why this number is Pillar 6's switch.** `OVERFLOW_BATCH` is the only knob that moves the active/passive ratio (system 13, W-24 recompute; this system's basis 94×: 400→188×, 200→94×, 100→47×, 50→24×), and its **input `n` is produced here**. If R2 became "push out the oldest", `n` would approach 187.5 and the ratio would fall to about 50×. **This system's rules decide whether that 94× (157× on 13's basis) is real.**
 
 ### F3 — Save volume (re-deriving system 13's OQ2)
 
@@ -436,7 +436,7 @@ All implemented by system 25; this system declares only the data contract.
 **Three notes on these**
 
 - **AC5 is the most important row here**: it defends both E1's accounting discipline (127 writes vs 1) and system 13's single-writer contract.
-- **AC9 / AC10 are Pillar 6's gatekeepers**: `undefined` always becoming `carriedOver`, and full degradation when `currentSessionId` is missing — both "give less rather than more". They are the only two defences against the 1.7-day hole reopening.
+- **AC9 / AC10 are Pillar 6's gatekeepers**: `undefined` always becoming `carriedOver`, and full degradation when `currentSessionId` is missing — both "give less rather than more". They are the only two defences against the passive-×94 hole reopening.
 - **AC20–AC22 use the import graph rather than behaviour**: system 9's v4 already showed that behaviour tests miss the class of error where the implementation re-enters the RNG.
 
 **Deliberately not here**: "the bag UI displays correctly" (system 25, needs screenshot evidence), "drop content is correct" (system 9), "the essence number is correct" (system 13). The parts of system 9's AC36/AC37 that moved here are covered by AC13 / AC14 / AC18.
@@ -445,7 +445,7 @@ All implemented by system 25; this system declares only the data contract.
 
 | # | Question | Impact | Owner |
 |---|---|---|---|
-| **OQ1** | **Who increments `currentSessionId`, and when?** This system only declares the need. If system 20 defines "increment on page load", Pillar 6's 1.7-day hole reopens exactly; if it defines "each new traversal", the semantics are closest to "this session", but confirm online and offline simulation share the same value | R5 / AC10 / Pillar 6 | at system 20's design |
+| **OQ1** | **Who increments `currentSessionId`, and when?** This system only declares the need. If system 20 defines "increment on page load", Pillar 6's 94× passive hole reopens exactly; if it defines "each new traversal", the semantics are closest to "this session", but confirm online and offline simulation share the same value | R5 / AC10 / Pillar 6 | at system 20's design |
 | **OQ2** | **Should `capacity` vary by band?** Currently fixed at 60. Giving band 2 90 slots would reduce deep-band overflow and lower passive income — the direction favours Pillar 6, but it makes capacity a second band parameter, and system 1's quota table is verified only at 60 | Tuning Knobs | open |
 | **OQ3** | **Can the player actively "overflow everything"?** A bag that ends a traversal full overflows everything next traversal (E11). A "clear the bag" button would let a player skip manual dismantling — 60 essence, the entire value of the active channel. The current design **does not provide it**; confirm that is intentional | Pillar 6 / system 25 | open |
 | **OQ4** | **Should an over-capacity save be repaired rather than rejected?** AC16 chooses **rejection** (`bag-malformed`). But an old save over the limit because of an earlier bug would cost the player the whole save. The alternative is "truncate to 60, account the rest as overflow" | AC15–AC17 | open |

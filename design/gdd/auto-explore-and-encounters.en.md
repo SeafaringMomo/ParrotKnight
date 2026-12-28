@@ -36,7 +36,7 @@ It has three non-interchangeable duties:
 
 **Fantasy in one line**: **"It keeps walking. When I come back, it has already reached the place it can't get past."**
 
-**Player moment**: away for 8 hours. They open the game; the party is stopped in front of floor 12's boss, the bag holds about 442 more items (after filtering), the XP bar is at 80%, and there are 13 chests. They saw no battle happen — they see **a road already walked**. The only action that is truly theirs is judging whether what these 8 hours produced is enough, and deciding whether to change the build.
+**Player moment**: away for 8 hours (D-3 counts 6). They open the game; the party is stopped **at floor 10**, the bag holds about 40 items (after filtering), the XP bar has risen, and there are **10 chests**. They saw no battle happen — they see **a road already walked**. The only action that is truly theirs is judging whether what these 8 hours produced is enough, and deciding whether to change the build.
 
 **Why the anchor is "walking" rather than "fighting"**: combat here is automatic and can be settled offline; if the fantasy were "it fights well", it would pull the player back toward manual combat, conflicting with the anti-pillar "no real-time skill axis". **"Walking" is the only verb that belongs both to the offline simulation and to the player's control** — the player decides the route (which floor), the cadence (how often to return), and when to stop at a wall.
 
@@ -487,7 +487,7 @@ avg(xpReward) = 1,216 / ENCOUNTER_COUNT = 1,216 / 10 = 122 XP/battle
 
 | Consumer | Reads | Shows |
 |---|---|---|
-| **21** return-summary-panel | `stepFloor`'s summary | "walked 12 floors, fought 117 battles, opened 13 chests" |
+| **21** return-summary-panel | `stepFloor`'s summary | "walked 9 floors, opened 10 chests" |
 | **25** vue-panels | `rooms.types`, current floor | room/corridor distribution in the isometric scene |
 
 **Forbidden UI behaviour**: do not show a "encounters remaining" progress bar — that would start the player counting "how many left", while this system's pacing should read as "a stretch of road", not "a list of tasks".

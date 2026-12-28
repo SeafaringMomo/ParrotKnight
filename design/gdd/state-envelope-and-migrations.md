@@ -126,7 +126,7 @@
 | `equip` | `equipped`、`submittedBuild`（`block` 已折好 base+装备+加点，C-2；`points` 由 12 在提交时拷入；`stance` 由 14 写） | 8 equipment-and-statblock |
 | `bag` | `items[]`、`capacity`、`filterPresets` | 19 bag-cap（物品形状归 3） |
 | `essence` | `value`、`accumulator` | 13 essence-and-dismantle |
-| `progression` | `floor`、`consecutiveBossLosses`、`checksThisAbsence`、`cleared` | 16 run-progression |
+| `progression` | `floor`、`consecutiveBossLosses`、`checksThisAbsence`、`cleared`、`lastFailureAxes` | 16 run-progression |
 
 > **`cleared` 是 2026-12-07 新增的第四字段（系统 16 的 X5）。** 它区分「已打赢 Boss 15、通关」与「到第 15 层、Boss 还没打」——两者在有 `cleared` 之前都是 `{floor: 15, …}`，系统 16 无法把 `floor-cap` 与「停在 15 层等 Boss」分开。它**取代**了原计划给 `lastBossId` 的位置（系统 16 证明 `lastBossId` 可从其余三字段推导，无需持久化，见 16 的 OQ3）。
 >
@@ -492,7 +492,7 @@ The roundtrip_coverage formula is defined as:
 
 ### 信封与注册表（C-1, C-2）
 
-1. **GIVEN** `codec = createCodec(registry, ENVELOPE_MIGRATIONS, 3)` 且 `state = { rng: { cursor: 1 } }`（片键 `rng`，`rngCursor` 是片内字段）、`meta = { savedAt: 0, gameBuild: "t" }`，**WHEN** `JSON.parse(codec.encode(state, meta).bytes)`，**THEN** 顶层键恰为 `["meta","schemaVersion","sliceVersions","slices"]`，且 `schemaVersion === 3`（整数）。
+1. **GIVEN** `codec = createCodec(registry, ENVELOPE_MIGRATIONS, 3)` 且 `state = { rng: { cursor: 1 } }`（片键 `rng`，`rngCursor` 是片内字段）、`meta = { savedAt: 0, gameBuild: "t", tickHz: 60, seed: 12345, affixAlgoVersion: 1 }`（**五字段，C-7 后必需**），**WHEN** `JSON.parse(codec.encode(state, meta).bytes)`，**THEN** 顶层键恰为 `["meta","schemaVersion","sliceVersions","slices"]`，且 `schemaVersion === 3`（整数）。**旧夹具只给 `{savedAt, gameBuild}` 两字段，会被现在的 `invalid-meta` 拒绝（C-3 阶段 1 要求五字段齐全）。**
 2. **GIVEN** 注册表恰有 4 行，存档含全部 4 片，**WHEN** `codec.load(bytes)`，**THEN** `result.state` 的键恰为那 4 个；且 `sliceVersions` 在字节里逐片记录了写入版本。
 3. **GIVEN** 一份 `slices` 含未登记片 `"newThing"` 的字节 `R`，**WHEN** `codec.load(R)`，**THEN** `result` 匹配 `{ ok:false, reason:"unregistered-slice", slice:"newThing", raw:R }`；**AND** 连调两次结果深度相同（纯函数，替代"磁盘未改"断言）。
 

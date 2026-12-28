@@ -189,7 +189,7 @@ weightedPick(h: uint32, weights: int[]) -> int        // 累积减，整数，�
 | **3** item-and-affix-model | 一次性种子 PRNG | `makeRng`（**内部封装，非公开接口**）；`affixSeed` 由 9 传入 | 3 拥有 `deriveAffixes` 的纯度契约；本系统拥有 `makeRng` 的实现 |
 | **9** loot-and-auto-pickup | 掉落稀有度、基础、`affixSeed` | `allocEvent` + `nextUint32(hash32(seed, LOOT, itemId, i))` | 9 拥有掉落表；本系统拥有抽样 |
 | **10** auto-explore-and-encounters | 遭遇抽取 | `allocEvent` + `hash32(seed, ENCOUNTER, eventId, i)` | 10 拥有遭遇权重；本系统拥有抽样 |
-| **11** chest-system | 开箱数与内容 | `allocEvent` + `hash32(seed, CHEST, eventId, i)` | 11 拥有宝箱表；本系统拥有抽样 |
+| **11** chest-system | 开箱数与内容 | `allocEvent` **一箱一次**（累积时）+ 每件派生 `hash32(seed, CHEST, eventId, i)` 作 subject 喂 9 的 `dropOne`（C-5） | 11 拥有宝箱表；本系统拥有抽样 |
 | **18** offline-simulation | 纯函数 `(savedState, elapsedSeconds, rngCursor)` | `{cursor}` 是切片之一 | 18 拥有推进顺序 `6→8→10→11→15→16→9→19` |
 | **20** save-persistence | `rng` 片的读写 | `{cursor}` 的 `make`/`parse` | 20 拥有何时写；本系统拥有字段与 `parse` |
 

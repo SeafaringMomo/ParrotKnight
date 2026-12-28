@@ -256,10 +256,10 @@ effAtkPeriod =
 | `stunMs_base` | int | 0–1200 | data file（系统 4 F3） | 敌人原始眩晕时长 |
 | `RES` | int | 1–200 | calculated（系统 5 F5） | 玩家韧值 |
 | `stunMs_eff` | int | 0 至 `stunMs_base` 的 20% 地板 | calculated（**系统 5 F7 原式**） | 实际眩晕 |
-| `enemy.periodMs` | int | 2100–2400 | data file | 敌人攻击间隔 |
+| `enemy.periodMs` | int | **1250–2000**（`swarm` ×½ → 625） | data file（系统 4 F4） | 敌人攻击间隔 |
 | `effAtkPeriod` | int \| ∞ | 200–2 400 000 | calculated | 摊薄后的有效攻击间隔 |
 
-**Output Range:** `200` 到 `2 400 000`（`stunMs_eff = 2399`、`periodMs = 2400` 时）。**达到或超过敌方周期则 `∞`。**
+**Output Range:** `200` 到 `2 400 000`（`stunMs_eff = 1199`、`periodMs = 1200` 时）。**达到或超过敌方周期则 `∞`。**
 **Example:** `SPD 10, stunMs_base 600, RES 8, periodMs 2400` → `stunMs_eff = 500`，`effAtkPeriod = ceil(1000 × 2400 / 1900) = ceil(1263.2) = 1264 ms`。`RES` 提到 `160` → `stunMs_eff = 120`，`effAtkPeriod = ceil(2400000 / 2280) = 1053 ms`。
 
 **实测 RES 效果（f3 flank 600ms，基础 12/10/10/10/10 + 随从 3/1500）：**
@@ -281,7 +281,7 @@ effAtkPeriod =
 | `stunMs_eff ≥ periodMs` | **`permastunned`**，立即返回 | ✅ 具名拒绝（R5） |
 | `stunMs_eff = 2399, periodMs = 2400` | `effAtkPeriod = 2 400 000 ms` | ⚠️ 合法但极慢 |
 
-> **占空比模型的前提是 `stunMs_eff < periodMs`。** 这个假设在系统 4 F3 的数据下成立——最长 `stunMs_base` 是 1200 ms，最短 `periodMs` 是 2100 ms，且 `stunMs_eff ≤ stunMs_base`（减控只会缩短）。**若将来出现 `stunMs_base > periodMs` 的敌人，那条数据是错的**——敌人无法在同一时刻既攻击又眩晕。系统 4 的加载期校验应加 `stunMs_base < periodMs`。
+> **占空比模型的前提是 `stunMs_eff < periodMs`。** 这个假设在系统 4 的数据下成立——最长 `stunMs_base` 是 1200 ms（`STUN_PROFILE` 的 band-2 `rear`），最短 `periodMs` 是 `swarm` 的 **625 ms**（band-2 末层 1250 × ½）。**两者交叉（1200 > 625）靠的是系统 4 的加载期校验 `stunMs_base < periodMs`（`floor-and-boss-definitions.md:495`），不是靠数值天然成立。** 且 `stunMs_eff ≤ stunMs_base`（减控只会缩短），所以一旦校验通过，模型的前提就成立。**若将来出现 `stunMs_base > periodMs` 的敌人，那条数据是错的**——敌人无法在同一时刻既攻击又眩晕。系统 4 的加载期校验应加 `stunMs_base < periodMs`。
 
 ### F3 — 玩家最大生命与每击受伤
 
@@ -325,8 +325,8 @@ hitTaken     = max(1, ceil(enemy.damage × (1000 − DRpermille) / 1000))
 The effective DPS formulas are defined as:
 
 ```
-playerDpsMilli    = effAtkPeriod is finite ? floor(playerDamage × 1000 / effAtkPeriod) : 0
-companionDpsMilli = floor(companionDmg × 1000 / companion.PERIOD)   # companionDmg 已乘姿态，见 R2b
+playerDpsMilli    = effAtkPeriod is finite ? floor(playerDamage × 1_000_000 / effAtkPeriod) : 0
+companionDpsMilli = floor(companionDmg × 1_000_000 / companion.PERIOD)   # companionDmg 已乘姿态，见 R2b
 totalDpsMilli     = playerDpsMilli + companionDpsMilli
 ```
 
@@ -339,7 +339,9 @@ totalDpsMilli     = playerDpsMilli + companionDpsMilli
 | `companion.PERIOD` | int | 200–5000 | data file（**临时值**） | 随从间隔 |
 
 **Output Range:** `0` 到约 `200 000`（伤害/毫秒 × 1000）。
-**Example:** `playerDamage 9, effAtkPeriod 1000` → `9 000`；随从 `DAMAGE 10/PERIOD 1500`、`burst`（`companionDamagePermille 2500`）→ `companionDmg = 25` → `floor(25×1000/1500) = 16 666`；合计 `25 666`。
+**Example:** `playerDamage 9, effAtkPeriod 1000` → `9 000`；随从 `DAMAGE 10/PERIOD 1500`、`burst`（`companionDamagePermille 2500`）→ `companionDmg = 25` → `floor(25×1_000_000/1500) = 16 666`；合计 `25 666`。
+
+> **乘数是 ×1,000,000，不是 ×1000（D-4，2026-12-25 修正）。** 「毫‰/s」= 千分之一伤害 / 千秒 = 伤害每秒 ×10⁶。旧式 `floor(dmg × 1000 / period)` 与它自己的例子都不符：`9×1000/1000 = 9`，而例子写 `9 000`；`12×1000/834 = 14`，而系统 15 用 `14388`。两处都是 ×1,000,000 才成立（`9×10⁶/1000 = 9 000`、`12×10⁶/834 = 14 388`、`25×10⁶/1500 = 16 666`）。**这不是措辞**：`healPerSec × 1000` 把 120 变成 `120 000`，若 DPS 侧只有 ×1000，净输出会差 10³ 倍，tank 打 Boss 10 的「净 −98 946」判读全错。
 
 **边界:** `companion.DAMAGE = 0` → `companionDpsMilli = 0`，即「没有随从」——合法配置（系统 14 未实现前）。`effAtkPeriod = ∞` 已被 R5 拦截，此处 `0` 分支只是防御性穷尽。
 

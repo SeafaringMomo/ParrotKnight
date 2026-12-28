@@ -4,7 +4,7 @@
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-07
 > **Last Verified**: 2026-12-07
-> **Creative Director Review (CD-GDD-ALIGN)**: **APPROVE 2026-12-07** — Phase 5 run in-session. Pillar 6 is served mechanically rather than rhetorically: the 23× active/passive ratio is *produced by* provenance pricing (R3), and without R3 the same numbers collapse to a 1.7-day hole that system 3 line 142 had already quantified. Pillar 4 is served by R5 — the player specifies a shape, which rewards knowing what the wall needs instead of luck. Anti-pillars hold: flat dismantle value refuses a second judgement layer, R5 is deterministic (not a reroll), and the UI section forbids recommendations. **Checked hardest**: does the sink bypass the loot hunt? No — R4 excludes PEN, so the deepest penetration shape stays drop-only, and the exclusion is enforced twice (R4 and AC20, where `kBoost` explicitly does not participate).
+> **Creative Director Review (CD-GDD-ALIGN)**: **APPROVE 2026-12-07** — Phase 5 run in-session. Pillar 6 is served mechanically rather than rhetorically: the active/passive ratio (**157×** after the W-24 recompute; previously stated 23× on a now-retired /day basis) is *produced by* provenance pricing (R3), and without R3 passive income inflates ~94× and Pillar 6 fails, which system 3 had already quantified. Pillar 4 is served by R5 — the player specifies a shape, which rewards knowing what the wall needs instead of luck. Anti-pillars hold: flat dismantle value refuses a second judgement layer, R5 is deterministic (not a reroll), and the UI section forbids recommendations. **Checked hardest**: does the sink bypass the loot hunt? No — R4 excludes PEN, so the deepest penetration shape stays drop-only, and the exclusion is enforced twice (R4 and AC20, where `kBoost` explicitly does not participate).
 > **Implements Pillar**: Pillar 6 "practice cannot buy the answer" — waiting yields an order of magnitude less than playing, so "idle longer" cannot buy strength; Pillar 4 "your loadout is the answer" — essence is the only resource that turns "I judged what shape I need" into gear.
 
 ## Summary
@@ -26,8 +26,8 @@ This system has two non-interchangeable responsibilities, and they point in oppo
 
 **Four boundaries to remember.**
 
-- **Overflow is 0.005/item, not another spelling of 1/200.** It is an integer accumulator: 1 per 200 items, with the remainder carried across sessions. At the steady-state daily flow of 2,110 items → **10.55 essence/day** → a 120 purchase takes **11.4 days**. Two hours of active play yields about 20 current-session items → **20 essence/session** → 6 sessions. **Active play is ≈23× waiting**.
-- **"Priced by provenance" is not an optimisation, it is Pillar 6's load-bearing wall.** If carried-over items could also be dismantled at 1.0, a daily-return player would earn about 70.5 essence/day and a 120 purchase would take **1.7 days** — a hole an order of magnitude larger than 11.4 days (quantified at system 3 line 142).
+- **Overflow is 0.005/item, not another spelling of 1/200.** It is an integer accumulator: 1 per 200 items, with the remainder carried across sessions. **One traversal sends 127.5 items down the overflow channel → 0.6375 essence/traversal = 0.0638/hour** → a 120 purchase takes **188 traversals** (walking time). Two hours of active play yields about 20 current-session items → 6 sessions. **Active play is ≈157× waiting**.
+- **"Priced by provenance" is not an optimisation, it is Pillar 6's load-bearing wall.** If carried-over items could also be dismantled at 1.0, one traversal's 60 items = 60 essence while the passive side (127.5 items) should only give 0.6375 — **passive income is inflated ~94×**, and Pillar 6 fails outright (system 3 has quantified this).
 - **An upgrade does not raise penetration** (user ruling, 2026-12-07). System 3 R4 binds the PEN cap to rarity, and legendary is the only tier that can reach 90%. If an essence upgrade could raise PEN, deep penetration would become purchasable and the loot hunt (the path Pillar 6 endorses) would be bypassed. **An upgrade widens only `k` and the pool tier.**
 - **"Targeted affix purchase" now has a storage location.** It needs a player-specified shape, so on 2026-12-07 system 3's `Item` gained an optional fifth field `spec` (this system is its sole writer). That makes "specify" possible, at the cost of a 60-slot bag growing from ~4.3 KB to **~4.7 KB** (all unspecified; a specified item adds about 43 more bytes, and the 120 price means a 15-floor clear typically produces only 1–5 of them).
 
@@ -56,7 +56,7 @@ This system has two non-interchangeable responsibilities, and they point in oppo
 | Dismantling must **involve no judgement** | R1: flat pricing, ignoring shape and rarity |
 | Specification must be **deterministic** | R5: the player supplies `spec`; no lottery |
 | The price must **make one hesitate** | F1 calibration: 120 ≈ 11.4 days passive or 6 active sessions |
-| Waiting must be **visibly inefficient** | F2: priced by provenance, making active play ≈23× waiting |
+| Waiting must be **visibly inefficient** | F2: priced by provenance, making active play ≈**157×** waiting |
 
 **What this fantasy does not promise**: it does **not** promise "spend essence and you will clear". It promises only "you can reshape an item you already own into the shape you want". Whether that clears is decided by systems 5/6/15.
 
@@ -94,7 +94,7 @@ accumulator  = r
 
 `provenance` is derived from `pickedAt` (owned by system 19): picked up within this session = `thisSession` → 1.0/item; still in the bag across a return = `carriedOver` → through the overflow accumulator (0.005/item).
 
-> **This is Pillar 6's mechanical core, not a detail.** Without this rule, a daily-return player manually dismantling 60 items each return earns 60 essence plus 10.55 overflow, about 70.5/day, and a 120 purchase takes only 1.7 days (quantified at system 3 line 142). With it, those 60 items count at 0.005 = 0.3 essence.
+> **This is Pillar 6's mechanical core, not a detail.** Without this rule, each return's 60 manually dismantled items earn 60 essence, and a 120 purchase takes about 2 traversals (system 3 has quantified this). With it, those 60 items count at 0.005 = 0.3 essence, so the passive side returns to 0.6375/traversal and active stays at 157×.
 
 **R4 — Upgrade: writes `spec.kBoost`, widening the `k` cap and the pool tier only, never the PEN cap.**
 
@@ -262,38 +262,51 @@ overflowYield(acc, n) = { essence: floor((acc + n) / OVERFLOW_BATCH), remainder:
 
 ### F2 — Steady state and the active/passive ratio
 
+> **Basis (W-23/24 recompute, 2026-12-28): per traversal, not per day.** System 9 retired every /day figure — one traversal is 15 floors, `canWalk` is monotonic, there is no re-run, so "no steady-state daily economy" (9's X12). Baseline: **187.5 items per traversal / 10 walking hours** (9 R3).
+
 The `essenceRate` formula is defined as:
 
 ```
-passivePerDay   = LOOT_DAILY_RATE / OVERFLOW_BATCH
-activePerSession = ACTIVE_ITEMS_PER_SESSION × MANUAL_DISMANTLE_THIS_SESSION
-daysPerPurchase  = PURCHASE_COST / passivePerDay
-sessionsPerPurchase = PURCHASE_COST / activePerSession
+n_passive        = perTraversalGenerated − bagCapacity       # everything that goes down the 0.005 channel
+passivePerTraversal = n_passive / OVERFLOW_BATCH
+activePerTraversal  = ACTIVE_ITEMS_PER_SESSION × (WALK_HOURS / SESSION_HOURS)
+traversalsPerPurchase = PURCHASE_COST / passivePerTraversal
+sessionsPerPurchase   = PURCHASE_COST / ACTIVE_ITEMS_PER_SESSION
+ratio = activePerTraversal / passivePerTraversal
 ```
 
 **Variables:**
 
-| Variable | Type | Range | Source | Description |
+| Variable | Type | Value | Source | Description |
 |---|---|---|---|---|
-| `LOOT_DAILY_RATE` | int | 2110 | concept lines 390 / 514 | steady-state overflow items/day |
-| `ACTIVE_ITEMS_PER_SESSION` | int | ~20 | concept line 522 | items picked up in one 2-hour session |
-| `PURCHASE_COST` | int | 120 | constant (this system) | one upgrade or targeted purchase |
+| `perTraversalGenerated` | int | **187.5** | system 9 R3 (50×1.0+50×1.25+50×1.5) | items per traversal |
+| `bagCapacity` | int | 60 | system 19 | bag cap (bag starts empty) |
+| `n_passive` | int | **127.5** | calculated | overflow + `filteredOut` (C-4: both go through the same accumulator) |
+| `OVERFLOW_BATCH` | int | 200 | constant (this system) | 1 essence per 200 items |
+| `ACTIVE_ITEMS_PER_SESSION` | int | ~20 | concept line 522 | items picked up in one 2 h session |
+| `WALK_HOURS` / `SESSION_HOURS` | int | 10 / 2 | system 9 / concept | traversal length / session length |
+| `PURCHASE_COST` | int | 120 | constant (this system) | one upgrade or one targeted purchase |
 
-**Output Range:** `passivePerDay = 10.55`; `activePerSession = 20`; `daysPerPurchase = 11.37`; `sessionsPerPurchase = 6`.
-**Example:** 120 / 10.55 = **11.37 days** passive; 120 / 20 = **6 sessions** (about 12 hours) active.
+**Output Range:** `passivePerTraversal = 0.6375`; `passivePerHour = 0.06375`; `activePerTraversal = 100` (= 10/h); `traversalsPerPurchase = 188`; `sessionsPerPurchase = 6`; `ratio = 157×`.
+
+**Example:** 120 / 0.6375 = **188 traversals** passive; 120 / 20 = **6 sessions** (about 12 h) active. A traversal is 10 walking hours, so 188 traversals is **walking time**; calendar time is longer because offline gain is capped at 6 h/day.
 
 **Boundaries:**
 
 | Input | Result |
 |---|---|
-| passive (pure waiting) | 11.37 days per purchase |
-| active (2 h sessions) | 6 sessions per purchase = 12 h |
-| **active efficiency vs passive efficiency** | 10.0/h vs 0.440/h = **23×** |
-| day 0 (bag first fills up) | `(2110−60)/200 = 10.25/day` (first day, not the steady state) |
+| passive (pure waiting) | **188 traversals** (10 walking hours each) |
+| active (2 h session) | 6 sessions = 12 h |
+| **active efficiency vs passive efficiency** | 10.0/h vs **0.06375/h** = **157×** |
+| bag empty at start (traversal 0) | same — `n_passive` is always 127.5 (60 bagged items do not count at 0.005), **no "bigger first day" branch** |
 
-**Invariant:** active efficiency is always more than an order of magnitude above passive (currently 23×); if that ratio falls below 5×, Pillar 6 fails in practice.
+**Invariant:** active efficiency is always more than an order of magnitude above passive (currently **157×**); if that ratio falls below 5×, Pillar 6 fails in practice.
 
-> **23× is this system's only "design proof".** Concept line 524 uses it to argue Pillar 6 holds in practice; system 3 line 142 uses it to show "priced by provenance" cannot be omitted. Any price change must recompute this ratio. **Measured sensitivity:** changing `PURCHASE_COST` from 120 to 60 or 240 leaves the ratio **completely unchanged** (still 23×) — because the price scales both "how many per purchase" figures equally. Only `OVERFLOW_BATCH` moves it: 400 → 45×, 200 → 23×, 100 → 11×, **50 → 6×**. So **the price is the safe knob; `OVERFLOW_BATCH` is the one not to touch casually**.
+> **157× is this system's only "design proof".** The concept uses "active far above waiting" to argue Pillar 6 holds in practice; system 3 uses it to show "priced by provenance" cannot be omitted. Any price change must recompute it. **Sensitivity (recomputed):** `PURCHASE_COST` at 60 or 240 leaves the ratio **completely unchanged** (the price scales both sides). **Only `OVERFLOW_BATCH` moves it** (larger batch = less passive = higher ratio): 400 → 314×, 200 → 157×, 100 → 78×, 50 → 39×.
+>
+> **Relationship to 19's ~94× (W-24).** **Same formula, different active-side assumption**: this system uses "20 items per 2 h session" → 10/h → **157×**; 19 uses "dismantle a full bag per traversal" → 6/h → **94×**. Both use the correct 127.5/traversal passive side (0.06375/h). **The old 23× is dead** because it used 2,110 items/day (passive 0.440/h, 6.9× too high). Stage A measures `ACTIVE_ITEMS_PER_SESSION` and picks one (OQ1).
+>
+> **The old "70.5/day / 1.7 days" hole (new basis).** If carried-over items were also dismantled at 1.0, one traversal's 60 items = 60 essence against a passive 0.6375 — the active channel would be 94× not 157×, but more importantly the "waiting" side's 127.5 items should only give 0.6375 while being paid 1.0 → **passive income inflated ~94×**, and Pillar 6 fails. This is the quantified form of why pricing by provenance cannot be omitted.
 
 ### F3 — The upgraded `k` cap
 
@@ -330,7 +343,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 
 **If the player idles overnight, comes back, and manually dismantles the 60 items in the bag**: they are `carriedOver` and go **through the overflow channel** (0.005/item), not 1.0.
 
-**Handling**: those 60 items yield `floor((acc+60)/200)`, typically 0 or 1. If miscounted at 1.0, a daily-return player earns about **70.5 essence/day** and a 120 purchase takes **1.7 days** — an order of magnitude below 11.37, reopening Pillar 6's hole (quantified at system 3 line 142).
+**Handling**: those 60 items yield `floor((acc+60)/200)`, typically 0 or 1. If miscounted at 1.0, one traversal = 60 essence — **~94×** the passive side (0.6375), reopening Pillar 6's hole (system 3 has quantified it).
 
 **An AC must test this scenario directly**, because it is the place in this system most likely to be "helpfully written as 1.0".
 
@@ -427,7 +440,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 
 | Knob | Current | Source | Safe range | If raised | If lowered |
 |---|---|---|---|---|---|
-| `OVERFLOW_BATCH` | **200** | this system | **100–400** | passive yield lower, ratio higher (400 → 45×); the ladder gives feedback too rarely | ratio falls (100 → 11×, 50 → 6×); **at ≤50 Pillar 6 fails in practice** |
+| `OVERFLOW_BATCH` | **200** | this system | **100–400** | passive yield lower, ratio higher (400 → 314×); the ladder gives feedback too rarely | ratio falls (100 → 78×, 50 → 39×); **at ≤50 Pillar 6 fails in practice** |
 | `MANUAL_DISMANTLE_THIS_SESSION` | **1** | this system | 1–3 | active side stronger, ratio rises | active side weaker, players stop dismantling manually |
 | `PURCHASE_COST` | **120** | this system | 60–360 | longer saving, stronger "spend now vs save" hesitation | purchases too frequent, `spec` loses weight |
 | `MAX_KBOOST` | **3** | this system | 0–3 | lets a rare climb all the way to k=4 | 0 = upgrades do not exist (deletes half the sink) |
@@ -437,7 +450,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | Value | Attribute | Why not a knob |
 |---|---|---|
 | Flat pricing | frozen by system 3 R8 | pricing by shape would turn dismantling into a second judgement layer |
-| Priced by provenance | Pillar 6's mechanism | remove it and you get 70.5/day, the hole reopens |
+| Priced by provenance | Pillar 6's mechanism | remove it and passive income ×94, the hole reopens |
 | Integer accumulator | reproducibility requirement | floats break the `structuredClone` round-trip |
 | Upgrade does not raise PEN | user ruling | raising it makes deep penetration purchasable |
 | This system is the sole writer | system 3 line 410 | two writers = two balances |
@@ -446,7 +459,7 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 
 | Pair | Interaction |
 |---|---|
-| **`OVERFLOW_BATCH` ↔ Pillar 6** | It is the **only** knob that moves the active/passive ratio (measured: 400→45×, 200→23×, 100→11×, 50→6×). No change to `PURCHASE_COST` moves it at all. |
+| **`OVERFLOW_BATCH` ↔ Pillar 6** | It is the **only** knob that moves the active/passive ratio (recomputed: 400→314×, 200→157×, 100→78×, 50→39×). No change to `PURCHASE_COST` moves it at all. |
 | **`PURCHASE_COST` ↔ concept line 68** | The concept requires the player to hesitate between "spend now" and "save for later". Set the cost too low and that hesitation disappears. |
 | **`MAX_KBOOST` ↔ system 3 R4** | `kBoost` lets low rarity reach a high `k`, but **never a high PEN** — these two must be read together, or one will mistakenly think an upgrade substitutes for legendary. |
 | **`MANUAL_DISMANTLE_THIS_SESSION` ↔ E1** | Raising this value affects **this-session** items only; carried-over items always go through 0.005. |
@@ -456,11 +469,11 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | Duration | Items/essence | Source |
 |---|---|---|
 | 8 h passive | `703 items → floor(703/200) = 3` essence + 103 remainder | concept derivation |
-| 24 h passive | `10.55` | concept line 521 |
+| one-traversal passive | `0.6375` | system 9 R3 (187.5 items) |
 | one 2 h active session | `≈20` | concept line 522 |
-| 120 purchase (passive) | **11.37 days** | concept line 521 (11.7 is the day-0 figure) |
+| 120 purchase (passive) | **188 traversals** | F2 (walking time, not calendar days) |
 | 120 purchase (active) | **6 sessions ≈ 12 h** | concept line 522 |
-| active/passive ratio | **23×** | concept line 524 |
+| active/passive ratio | **157×** (94× on 19's basis) | F2 / 19 |
 
 ## Visual/Audio Requirements
 
@@ -526,16 +539,16 @@ effectiveKMax(item) = min(4, K_MAX[item.rarity] + (item.spec?.kBoost ?? 0))
 | `game-concept.md` | 68 | "spend now vs save for something better later" ← the price must make one hesitate |
 | `game-concept.md` | 78 | dismantled drops → essence, the only convertible resource ← positioning |
 | `game-concept.md` | 182 | the rationale for free respec (single-player, no currency) ← contrasts with this system's paid sink |
-| `game-concept.md` | 390 / 514 | 2,110 items/day ← F2's `LOOT_DAILY_RATE` |
-| `game-concept.md` | 513 / 521–524 | 0.005 / 1.0 / 120 / 11.7 days / 23× ← F2 and the calibration table |
+| `game-concept.md` | 390 / 514 | 2,110 items/day is a **toy-run measurement** (quota argument only), **not an economic basis**; the basis is now 187.5 items/traversal (system 9 R3) |
+| `game-concept.md` | 513 / 521–524 | 0.005 / 1.0 / 120 (price unchanged); days and ratio recomputed under W-24, concept side still to sync |
 | `game-concept.md` | 526 | integer accumulator, floats forbidden ← R2 |
 | `game-concept.md` | 585 | "upgrade / targeted affix purchase, no random reroll" ← R4 / R5 |
 | `game-concept.md` | 588 | the panel must give a scalar ← UI |
 | `game-concept.md` | 676 | boss chests and essence are the only paths past a wall ← the sink's positioning |
 | `item-and-affix-model.md` | R8 / F5 | flat pricing + by provenance ← R1 |
 | `item-and-affix-model.md` | 410 | this system is the sole writer of `essence.value` / `accumulator` ← R7 |
-| `item-and-affix-model.md` | 142 | the quantification of pricing by provenance (70.5/day vs 1.7 days) ← R3 / E1 |
-| `item-and-affix-model.md` | 418 | steady state is 2,110, not 2,050 ← F2 |
+| `item-and-affix-model.md` | 142 | the quantification of pricing by provenance (misfiled at 1.0 → passive ×94) ← R3 / E1 |
+| `item-and-affix-model.md` | 418 | now per-traversal under W-24 ← F2 |
 | `item-and-affix-model.md` | F4 / 296–305 | `rarity` is a hash input ← **why R4 must not change `rarity`** |
 | `item-and-affix-model.md` | R4 | `PEN_MAX_POINTS = [0,0,6,12]` ← R4 / R5's caps |
 | `item-and-affix-model.md` | R5 | the allocation must sum to exactly 24 ← R5's validation |
@@ -583,7 +596,7 @@ Every criterion can be verified independently by QA. **The literals below were c
 |---|---|---|
 | **AC9** | `thisSession` item → 1.0/item | literal |
 | **AC10** | `carriedOver` item → **through the accumulator** (0.005/item), not 1.0 | literal |
-| **AC11** | miscounting 60 carried-over items at 1.0 would reach ~70.5/day — **the regression test must pin that it is not 1.0** | E1 |
+| **AC11** | miscounting 60 carried-over items at 1.0 yields ~94× the passive side (0.6375/traversal) — **the regression test must pin that it is not 1.0** | E1 |
 | **AC12** | picked up this session, dismantled this session → 1.0 (E2) | literal |
 
 ### Group C — The sink (R4, R5, F3)
@@ -636,7 +649,7 @@ Every criterion can be verified independently by QA. **The literals below were c
 
 | # | Question | Blocks | Answerable when |
 |---|---|---|---|
-| **OQ1** | **`ACTIVE_ITEMS_PER_SESSION = 20` is a concept estimate, not a measurement.** The 23× ratio depends entirely on it. If the measurement is 10, the ratio falls to 12×; if 40, it rises to 46×. | whether Pillar 6 holds in practice | Stage A measurement |
+| **OQ1** | **`ACTIVE_ITEMS_PER_SESSION = 20` is a concept estimate, not a measurement.** The 157× ratio depends entirely on it. If the measurement is 10, the ratio falls to 78×; if 40, it rises to 314×. **It is also the only source of the 13 (157×) vs 19 (94×) divergence** — pick one after measuring. | whether Pillar 6 holds in practice | Stage A measurement |
 | **OQ2** | **Does `spec`'s byte budget need re-deriving for system 19?** System 19's bag-cap derivation used "about 68 code units/item"; it is now ~74 (unspecified) / ~124 (specified). A 60-slot bag is still 4.7 KB, which **looks fine**, but it has not been formally recomputed. | system 19's cap argument | when system 19 is designed (X4) |
 | **OQ3** | **Should upgrading have a rarity ceiling beyond the count cap (`MAX_KBOOST = 3`)?** Currently a rare upgraded three times equals a legendary's `k` options but costs 360 instead of a drop. Does that make "upgrade to k=4" cheaper than "find a legendary"? | the economy of loot hunting vs building | Stage A |
 | **OQ4** | **`PURCHASE_COST` is the same 120 for upgrade and targeted purchase.** They are worth different things (an upgrade permanently widens a cap; a targeted purchase changes one allocation), so one price may be wrong. | the relative value of the two sinks | Stage A |

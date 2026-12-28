@@ -30,7 +30,7 @@
 
 > **① 缺席的长度不决定循环的长度，**这是设计时复算出来的第一件事，也是本系统唯一真正的性能结论。**标称 40 min/层 → 15 层 × 40 min = 10.0 h**（以 8 h 锚点用的 2,400 s/层计）到**最坏 60 s/场 → 42,000 s = 11.67 h**（10 场全打满超时，F4）。一次 168 小时的缺席**在 11.67 小时后就已经停在 `floor-cap`**，剩下的 156 小时不产生任何 tick。所以 tick 循环有一个**可证明的上界**（最多 42,000 次，见 F4），与缺席长短无关。缺席的长短只决定**能不能**碰到 `time-expired` 这个停法——它是 `min(缺席时间, 整局剩余时间)` 的函数。**标称 10.0 h 与最坏 11.67 h 不矛盾：前者是 40 min/层的锚点，后者是 F4 在 `TIMEOUT_SEC = 60` 下证明的上界**（`TIMEOUT_SEC` 是 data file，安全范围 20–120；120 s 时上界为 51,000 s = 14.17 h，AC29 断言的是公式而非常数）。
 
-> **② 三个锚点已在 Python 中复算（2026-12-10）。** 8 h ÷ 40 min = **恰好 12 层**，Boss 5 与 Boss 10 各一次，停在第 13 层（`time-expired`）；12 h = 18 层的预算但 `FLOOR_COUNT = 15` 先封顶 → **`floor-cap`**；**60 s/场（全打满超时）的最坏情形下 8 h 只走 10 层 → 第 11 层**。三条都与系统 16 的缺席表逐位一致。
+> **② 两个锚点已在 Python 中复算（2026-12-25，D-3 后）。** 缺席先被 20 钳到 **6 h = 21,600 s**。按 20 s/场（`2,400 s/层`）：`21,600 / 2,400 = 9.00` → **9 层，停在第 10 层**（`time-expired`，Boss 5 与 Boss 10 各一次）；按 60 s/场（`2,800 s/层`）：`21,600 / 2,800 = 7` 余 `2,000 s` → **第 8 层，`roomsDone = 17`**。**单次缺席永远到不了 `floor-cap`**（6 h 只 9 层 < 15），旧表「12 h 以上一夜通关」在 D-3 之后不可能。与系统 16 的合并表逐位一致。
 
 > **③ 批量调用与逐次调用必须同结果，但只有一半是免费的。** 13 的 `applyOverflow`（内部 `overflowYield`）与 16 的 `recordOfflineCheck`（计数器部分）天然可批（整数累加器 / 钳制）；**7 的 `grantXP` 对 `gain ≥ 0` 无条件可批**——它是累计总 XP 上的单调函数，加总数与分次加在同一 `T` 上等价（旧文说「只从可达状态可批」是错的，见 F2 的修正）。而 9 的 `onCombatResult` **不可批也不许批**（它推进 `cursor`）。这是本系统必须显式规定的等价性条件，不能假设。
 
@@ -120,11 +120,11 @@ simulate(state: GameState, elapsedSeconds: int, tuning: SimTuning)
 
 正确形状分两段：
 
-1. **队伍还在走时（循环内）**：每秒检查是否跨过 `2160` 边界；跨过就为新排定的箱调用 11 的 `accumulateChests(chests, cursor, dueCount)`（X14：11 新增的唯一写者）。这里必须用 11 的 `scheduledChests(elapsedSec, alreadyHeld)` 求**累计应得箱数**，只对**增量**追加——**不能**每 tick 把累计秒喂给一个会重复累加的接口（旧 bug：t=2160→1、t=2161→2、t=4320→4）。维护一个 `chestsScheduled` 计数器，增量 = `已到箱数 − chestsScheduled`。
+1. **队伍还在走时（循环内）**：每秒检查是否跨过 `2160` 边界；跨过就为新排定的箱调用 11 的 `accumulateChests(chests, cursor, dueCount, lootBand)`（X14：11 新增的唯一写者）；**停滞（`isStalled`）时 `dueCount = 0`**（N-C）。这里必须用 11 的 `scheduledChests(elapsedSec, alreadyHeld)` 求**累计应得箱数**，只对**增量**追加——**不能**每 tick 把累计秒喂给一个会重复累加的接口（旧 bug：t=2160→1、t=2161→2、t=4320→4）。维护一个 `chestsScheduled` 计数器，增量 = `已到箱数 − chestsScheduled`。
 
    **`elapsedSec` 的起点是存档里的累计缺席秒，不是本次缺席的局部秒**（R2a 的补充，2026-12-12）。若起点是本地 `t`，两次 4 h 缺席会得到 `floor(14400/2160) × 2 = 12` 箱，而一次 8 h 是 13 箱——**短回归被悄悄惩罚**，且 `rng.cursor` 与一次 8 h 不相等（AC4 的另一半原因）。起点必须来自 `session` 片（20 持有）；18 只读它。
    **边界落在遭遇内部时的分配规则（2026-12-12 新增，X13）。** 一场遭遇以一次 `advanceOneSecond` 返回、耗时 `ceil(tMs/1000)` 秒。若某个 `2160` 边界落在这段秒数**内部**，该箱的 `accumulateChests` 必须在**该遭遇的首个 `allocEvent` 之前**执行。在线循环必须遵守同一条规则（否则它替 18 决定了 cursor 序）。这是 R2a 唯一需要「约定」而非「同一个函数」保证的地方，因此写死在这里而不是留给实现选择。
-2. **队伍撞墙停住后（循环外「尾巴」）**：11 R1 要求「队伍卡在 Boss 前、离线时钟仍在走，箱子照累」。此时战斗已停，剩下的宝箱在 cursor 序里**全部位于最后一场战斗之后**——与在线路径一致（在线也没有战斗了）。所以这段可以**批量**补排：对剩余时长仍按 `2160` 边界逐个调用 `accumulateChests`，直到 `CHEST_CAP`。批量与逐秒在本段结果相同，因为**没有战斗再插入 cursor 序**。
+2. **队伍撞墙停住后（循环外「尾巴」）**：**停滞（`isStalled`，5 连败）时不补排任何箱**（N-C，2026-12-25）——11 的 `accumulateChests` 在停滞时返回原引用，本系统不必额外判。**非停滞的停因（`check-budget` / `floor-cap` / `time-expired` / `no-submitted-build`）仍照常补排**：尾巴照跑。此时战斗已停，剩下的宝箱在 cursor 序里**全部位于最后一场战斗之后**——与在线路径一致（在线也没有战斗了）。所以这段可以**批量**补排：对剩余时长仍按 `2160` 边界逐个调用 `accumulateChests`，直到 `CHEST_CAP`。批量与逐秒在本段结果相同，因为**没有战斗再插入 cursor 序**。
 
    **尾巴无条件执行**（2026-12-12 修正，E17）：「因 `canWalk` 假而终止」只是 R2 的**一句**原因；`floor-cap`、`no-submitted-build`、`time-expired` 都会落入第 8 步。**只要 `elapsedSeconds > 0`，尾巴就跑**，与停因无关——否则一个已通关的 168 h 缺席会既不走路也不攒箱，违反 11 的「不丢不扣」。
 
@@ -311,14 +311,14 @@ simulate(state, elapsedSeconds, tuning):
 |---|---|---|
 | **10** | `advanceOneSecond(FloorInput)`（**逐秒原语**，内部调 6/15；返回 `{floorInput', events[], elapsedSec, blocked, bossDiagnosisInput}`） | 每次推进 |
 | **6** | （经 10 内部）`resolveFloorCombat` | 每次遭遇 |
-| **9** | `onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter)` | 每次遭遇结束 |
+| **9** | `onCombatResult(seed, outcome, floorIndex, lootBand, cursor, filter, stalled)`；`stalled = 16.isStalled(progression)`（N-B） | 每次遭遇结束 |
 | **19** | `admit(bag, item)` | 每件掉落 |
-| **13** | `applyOverflow(essence, n) -> essence'`（**把 `n` 与 `provenance` 一起交，串接 `remainder`；X15：13 的唯一写者**） | 每次溢出 / 每次被过滤 |
+| **13** | `applyOverflow(essence, n, provenance) -> essence'`（**把 `n` 与 `provenance` 一起交，串接 `remainder`；X15：13 的唯一写者**） | **每次掉落事件一次**（`n` = 该事件的进包溢出 + `filteredOut` 之和；见下方注） |
 | **7** | `grantXP(level, xp, unspentPoints, levelCap, gain)`（**仅 `outcome ∈ {win, retreat}`**；`gain` 来自 10 的 `elapsedSec`） | 每次遭遇结束 |
 | **15** | `resolveBoss(build, bossDef)`（**经 10 的 `advanceOneSecond` 内部调用；18 只消费 `elapsedSec` 里的 `bossDiagnosisInput`**） | 到达 Boss 层、房间走完 |
 | **17** | `diagnose(input)`（`input` = 10 带回的 `BossDiagnosisInput`；X17） | 本次缺席的那一次判败 |
 | **16** | `resetAbsence` / `canWalk` / `walkStep` / `recordOfflineCheck` | 缺席开始、每次推进、本次判败/判过 |
-| **11** | `scheduledChests(elapsedSec, alreadyHeld)`（求累计应得箱数）+ `accumulateChests(chests, cursor, dueCount)`（**唯一写者；X14**） | 每 tick / 尾巴 |
+| **11** | `scheduledChests(elapsedSec, alreadyHeld)`（求累计应得箱数）+ `accumulateChests(chests, cursor, dueCount, lootBand)`（**唯一写者；X14**；N-C：停滞时 `dueCount = 0`） | 每 tick / 尾巴 |
 | **2** | （经 9/10/11）`allocEvent` / `hash32` | 每次抽样 |
 | **8** | `submittedBuild`（只读） | 到达 Boss 层 |
 
@@ -388,10 +388,9 @@ roomsDoneAtExpiry   = max k ∈ [0, ROOM_COUNT] such that roomTimeSec(k) ≤ rem
 
 | 输入 | 计算 | 结果 |
 |---|---|---|
-| 8 h = 28,800 s，20 s/场 | `2,200 + 10×20 = 2,400`；`28,800 / 2,400 = 12.00` | **12 层**，`remaining = 0`，`roomsDone = 0`，停在第 13 层 → `time-expired` |
-| 8 h，60 s/场（打满超时） | `2,200 + 600 = 2,800`；`28,800 / 2,800 = 10` 余 `800` | **10 层**，`remaining = 800`，**`roomsDone = 6`**（`roomTimeSec(6) = 660 + 2×60 = 780 ≤ 800 < roomTimeSec(7) = 770 + 3×60 = 950`） → 第 11 层，`time-expired` |
-| 12 h = 43,200 s，20 s/场 | 预算 18 层 > `FLOOR_COUNT = 15` | **通关**，`floor-cap` |
-| 8 h + 600 s，20 s/场 | 12 层后剩 600 s | **`roomsDone = 5`**（`roomTimeSec(5) = 550 + 2×20 = 590 ≤ 600 < roomTimeSec(6) = 660 + 2×20 = 700`） |
+| 6 h = 21,600 s，20 s/场 | `2,200 + 10×20 = 2,400`；`21,600 / 2,400 = 9.00` | **9 层**，`remaining = 0`，`roomsDone = 0`，停在第 10 层 → `time-expired` |
+| 6 h，60 s/场（打满超时） | `2,200 + 600 = 2,800`；`21,600 / 2,800 = 7` 余 `2,000` | **7 层**，`remaining = 2,000`，**`roomsDone = 17`**（`roomTimeSec(17) = 1,870 + 17×60 = 1,990 ≤ 2,000 < roomTimeSec(18)`） → 第 8 层，`time-expired` |
+| ≥ 6 h（12/24/72/168 h） | 20 钳到 21,600 s | **与 6 h 行相同**（D-3：超出部分不产生任何 tick） |
 
 **Invariants:** `floorsReached ≤ FLOOR_COUNT`；`remainingSec < floorTimeSec(下一层)`；`roomsDoneAtExpiry ∈ [0, 20]`；**只有 `stopReason = 'time-expired'` 时 `roomsDoneAtExpiry` 才可能 `∈ (0, 20)`**——其他停法要么是 0（刚进一层）要么是 20（层已走完）。
 
@@ -510,7 +509,7 @@ floorsAdvanced = endFloor − startFloor
 # 两个 disjoint 的 item 流，各自进 13 的累加器（串接 remainder）
 drops_i        = onCombatResult(...).drops           # 9 已过滤、已按 band 定价
 filtered_i     = onCombatResult(...).filteredOut     # 9 未通过过滤的件数
-n_i            = drops_i 中被 admit 判 rest 的件数（overflowed） + filtered_i
+n_i            = drops_i 中被 admit 判 rest 的件数（overflowed） + filtered_i   # 两者相加，一次调用（见注）
 essenceGained  = Σ applyOverflow(essence, n_i, provenance).gained   # 逐次累加；acc 串接下一轮 remainder（X15）
 bagDelta       = Σ admit(item).admitted              # 逐件累加（仅 drops_i）
 overflowCount  = Σ admit(item).overflowed            # 逐件累加（仅 drops_i）
@@ -536,7 +535,9 @@ elapsedUsed    = 实际消耗的模拟秒（≤ elapsedSeconds）
 
 > **`bagDelta` 与 `overflowCount` 之和是一个可验证的守恒量。** 系统 19 的 `admit` 必居其一（`admitted + overflowed = 1`，其 F1），所以本系统的两次累加**必须**等于 9 给出的 `drops` 件数。这是 AC20 的内容，也是本系统最容易写错的地方（漏调一次 `admit` 会让和小于掉落数，静默丢失物品）。
 
-> **两条 essence 通道都在，别漏 `filteredOut`。** 9 的 R8 明文：被过滤掉的件数**不消失**，交给调用方（18/19）按 0.005/件进 13 的累加器。旧文 F5 只累加了 `admit` 的溢出，**把 `filteredOut` 整条漏了**。现在把「进包溢出」与「过滤掉」两个 disjoint 的件数合并成 `n_i` 喂给 `applyOverflow`（X15），并串接 `remainder`——这是 AC22 重新验的内容。
+> > **一次掉落事件只调 `applyOverflow` 一次，`n` 是该事件的「进包溢出 + `filteredOut`」之和（C-4/C-5，2026-12-25）。** 旧稿的依赖表写「每次溢出 / 每次被过滤」= **两次调用**，与 F5 的合并式矛盾。因为累加器是 `floor((acc+n)/200)`、**路径相关**，把同一事件的件数拆成两次调用会得到不同的余数（例：acc=150、溢出 30、过滤 30 → 一次调用 `(210)→1 余 10`；两次调用 `(180)→0 余 180` 再 `(210)→1 余 10`，末态同为 10 但中间写盘点不同，且与在线逐秒路径不一致）。**统一为每事件一次**，在线循环遵守同一条。
+
+**两条 essence 通道都在，别漏 `filteredOut`。** 9 的 R8 明文：被过滤掉的件数**不消失**，由**调用 `onCombatResult` 的一方**（18 或在线循环）按 0.005/件进 13 的累加器。旧文 F5 只累加了 `admit` 的溢出，**把 `filteredOut` 整条漏了**。现在把「进包溢出」与「过滤掉」两个 disjoint 的件数合并成 `n_i` 喂给 `applyOverflow`（X15），并串接 `remainder`——这是 AC22 重新验的内容。
 
 > **缺席进包物品的 `provenance` 是 19 的职责，18 只把「整场缺席视为一个收尾会话」的通告交给 19。** 8 h 缺席进包的 60 件**必须是 `carriedOver`**（否则按 13 的 1.0/件手动拆，一次缺席白送约 60 essence，是设计被动速率的 ~17 倍）。18 自己不盖 `pickedAt`，但它**要求 19 在缺席期间盖收尾会话戳**（X10）。
 >
@@ -671,7 +672,7 @@ elapsedUsed    = 实际消耗的模拟秒（≤ elapsedSeconds）
 | **9** loot-and-auto-pickup | **硬** | `onCombatResult(...)`、`dropCount -> 1|2`；**不可批** | ✅ |
 | **10** auto-explore-and-encounters | **硬** | **`advanceOneSecond(floorInput)`（新增逐秒原语，X13）**、`ROOM_COUNT`/`ROOM_S`/`ENCOUNTER_COUNT` | ✅（原语 ❌ 未落） |
 | **11** chest-system | **硬** | `scheduledChests(elapsedSec, alreadyHeld)` + **`accumulateChests(chests, cursor, dueCount)`（新增唯一写者，X14）**、`CHEST_INTERVAL_S = 2160`；**不调 `openChest`**（R9，归 21） | ✅（写者 ❌ 未落） |
-| **13** essence-and-dismantle | **硬** | **`applyOverflow(essence, n, provenance) -> essence'`（新增唯一写者，X15）**；两条通道（溢出 + `filteredOut`） | ✅（写者 ❌ 未落） |
+| **13** essence-and-dismantle | **硬** | **`applyOverflow(essence, n, provenance) -> essence'`（新增唯一写者，X15）**；两条通道（溢出 + `filteredOut`） | ✅ 已落（N-5 写者 + C-4 承认 `filteredOut` 来源） |
 | **15** boss-build-check | **硬** | `resolveBoss(build, bossDef)`（两参、无 rng；**经 10 调用**） | ✅ |
 | **16** run-progression-stall-and-band-gate | **硬** | `resetAbsence` / `canWalk` / `walkStep` / `recordOfflineCheck` / `stopReason` / **`lastFailureAxes`（新增，见 X9；2026-12-12 改为 `DiagnosisScalar`）** | ✅（`lastFailureAxes` ❌ 未落） |
 | **17** failure-diagnosis | **硬** | `diagnose(input)`；**入参 `BossDiagnosisInput` 由 10 带回**（X17）；**一次缺席至多一次**（R11） | ✅ |
@@ -1020,7 +1021,7 @@ accumulateChests(chests, cursor, dueCount) -> { chests', cursor' }
 
 53. **GIVEN** 存档 `submittedBuild = null`、`floor = 1`、`cleared = false`、`elapsedSeconds = 28800`（8 h），**WHEN** 模拟，**THEN** 队伍正常前进（`floor > 1`）、`stopReason ≠ 'no-submitted-build'`（未到 Boss 层），`consecutiveBossLosses` 不变。**这是 R5 守卫的反例**：旧伪代码会在第 1 tick 停住。〔Integration〕
 54. **GIVEN** Boss 判败、`consecutiveBossLosses` 由 0 变 1（低于 `STALL_THRESHOLD`）、`elapsedSeconds` 仍有大量剩余，**WHEN** 模拟，**THEN** `resolveBoss` 只被调用**一次**、`elapsedUsed` 停在判败那一刻之前、`stopReason = 'boss-lost'`（`blockedThisAbsence` 生效）。**一次缺席至多一次判败**（R6/16 R3）。〔Unit〕
-55. **GIVEN** 同一初始存档，**WHEN** 一次 8 h 缺席与在线循环各跑 8 h（在线循环按 `advanceOneSecond` 逐秒驱动），**THEN** 两者的 `rng.cursor`、`floor`、`roomsDone`、`chests.queue.length`、`bag` 件数与 `essence` 逐字段相等。**宝箱边界落在遭遇内部的用例必须包含**（R2a 的分配规则）。〔Replay〕〔BLOCKED：X13 / 在线循环尚无实现〕
+55. **GIVEN** 同一初始存档，**WHEN** 一次缺席（计入 `E = min(absent, 21600)` 秒）与在线循环推进**同样的 `E` 秒**（在线循环按 `advanceOneSecond` 逐秒驱动），**THEN** 两者的 `rng.cursor`、`floor`、`roomsDone`、`chests.queue.length`、`bag` 件数与 `essence` 逐字段相等。**宝箱边界落在遭遇内部的用例必须包含**（R2a 的分配规则）。**注意 D-3 的重划（2026-12-25）**：parity 的基准是**模拟的秒数 `E`**，不是墙钟缺席时长——离线 8 h 只模拟 6 h，所以它只能与**在线 6 h** 逐位相同，不能与在线 8 h 比。旧稿写「8 h vs 8 h」，在 D-3 之后不可满足。〔Replay〕〔BLOCKED：X13 / 在线循环尚无实现〕
 56. **GIVEN** 一次缺席中某个 `2160` 边界落在某场遭遇的耗时内部，**WHEN** 模拟，**THEN** 该箱的 `accumulateChests` 调用序**早于**该遭遇的首个 `allocEvent`，且 `chests.queue` 里该箱的 `eventId` 小于该遭遇分配的 `eventId`。**边界若落在遭遇内部却在遭遇之后才排，本 AC 失败。**〔Unit〕〔BLOCKED：X13〕
 57. **GIVEN** 系统 18 的源码，**WHEN** 搜索 `chests.queue.push` / `chests.queue =` / `allocEvent` 的直接调用与 `essence.value` / `essence.accumulator` 的赋值，**THEN** 无匹配；所有宝箱与 essence 的写入都经过 `accumulateChests` / `applyOverflow` 的返回值。〔Static〕〔BLOCKED：X14 / X15〕
 58. **GIVEN** 已 `cleared = true` 的存档、宝箱队列空、`elapsedSeconds = 2160`（恰一箱），**WHEN** 21 打开该箱并把物品 `admit` 进包，**THEN** 该物品的 `provenance = 'carriedOver'`（不是 `'thisSession'`），手动拆只得 0.005 essence（19 的 X10 + X19 回填后）。**当前 BLOCKED：11 的 `Chest` 无 `createdAtSession`。**〔Integration〕〔BLOCKED：X19〕

@@ -542,7 +542,7 @@ the rarity comparison is an integer comparison, never a string comparison
 
 **X1 (owed to system 3)**: system 3's R4 wording "the only path to deep penetration" should read "the only rarity that can roll deep penetration", with the actual output appended (band 2 = **3.75/traversal**, about one every **0.89** in-band hour). **This is a wording fix; no number changes.**
 
-> **The old E1 said band 2 = "105/day"** (2,110/day × 5%), then v2 said "6.0/day". Both are void.
+> **The old E1 said band 2 = "105/day"** (2,110/day × 5%), then v2 said "6.0/day". Both are void — /day has no steady state in the MVP (X12).
 
 ### E2 — Filtering out ~48% of drops under the band 1/2 default rare+ is normal
 
@@ -707,7 +707,7 @@ Chosen because:
 | `RARITY_WEIGHTS` ↔ `filter.minRarity` | band 2's epic+ is already 33%, so an epic filter on band 2 is not strict |
 | **band 0's scope ↔ Pillar 6** | band 0 emitting common/rare only is Pillar 6's shape-level landing (R3 / OQ8). Loosening it means rewriting the whole "waiting longer produces nothing stronger" argument; but band 0's preset must keep commons (R5), or Boss 5's answer is hidden |
 
-> **"Active is 23× waiting" does not hold in this system (recorded 2026-12-08, corrected v3).** Concept line 522's 23× was computed on the 2,050/day ruler. Since daily flow does not exist in the MVP (X12), the ratio's denominator is undefined. This system **no longer states any /day figure**; the 0.005 channel yields ~0.64–0.78/traversal, and the manual-dismantle channel (1.0/item) is separate. **Purchase counts are for system 13 to recompute (X4, X5); this system no longer states "≈128 traversals"** — it omits the 1.0/item main channel (see E2).
+> **"Active is N× waiting" is computed per traversal now (W-24, 2026-12-28).** The 0.005 channel yields **0.6375–0.9375/traversal** (the old 0.64–0.78 omitted the full-bag case; see 19 X4), and the manual-dismantle channel (1.0/item) is separate. **The ratio is 157× on system 13's basis or 94× on system 19's** — same formula, only the active-side assumption differs (13 OQ1). This system no longer states any /day figure; purchase costs belong to system 13.
 
 ## Visual/Audio Requirements
 
@@ -764,10 +764,10 @@ Chosen because:
 | **X1** | `item-and-affix-model.md` R4 | "the only path to deep penetration" → "the only rarity that can roll deep penetration", output corrected to band 2 = **3.75/traversal** (about one every 2.7 walking hours) | ❌ **not landed** |
 | **X2** | `floor-and-boss-definitions.md` downstream table | add row **9 loot-and-auto-pickup** | ✅ **fixed in the Chinese copy**; missing from English (see X9) |
 | **X3** | `floor-and-boss-definitions.md` R10 area | `dropMultiplier`'s declared range | ✅ **superseded by D4**: the field moves to this system's `LOOT_BY_BAND`; system 4's 12 fields untouched |
-| **X4** | `game-concept.md` lines 390 / 515–524 | 2,110 items/day is a "measured toy run", not derived from this game's pacing; **system 16's single-traversal model** means every /day basis needs re-deriving. The 23× denominator is undefined in the MVP | ❌ **not landed** (concept owner must decide: change the basis or mark it superseded) |
-| **X5** | `essence-and-dismantle.md` | steady-state essence 10.55/day → **0.005 channel ≈0.64–0.78/traversal (cold bag)**; **the real main channel is manual dismantle at 1.0/item (60 bagged = 60 essence)**, system 13 must recompute purchase cost on it; v3's "≈128 traversals for one 120 purchase" is **wrong and withdrawn** (omits the 1.0 channel); "120 essence = 11.4 days" and "~20 items/session" need re-deriving | ❌ **not landed** |
+| **X4** | `game-concept.md` lines 390 / 515–524 | 2,110 items/day is a "measured toy run", not an economic basis; **system 16's single-traversal model** retires every /day figure. | ✅ **landed 2026-12-28 (W-24)**: concept economy table re-based per traversal; 2,110 kept only for the quota argument |
+| **X5** | `essence-and-dismantle.md` | **0.005 channel = 0.6375–0.9375/traversal**; the main channel is manual dismantle at 1.0/item (60 bagged = 60 essence); purchase cost recomputed per traversal (188 traversals / 6 sessions) | ✅ **landed 2026-12-28 (W-24)** |
 | **X6** | `state-envelope-and-migrations.md` | `bag` slice `version: 2 → 3` as a **plain object** `{items,capacity,filterPresets}`; `migrate[2]` injects three pass-all presets | ❌ **not landed** |
-| **X7** | `design/registry/entities.yaml` | **six entries are stale**: `RARITY_WEIGHTS` (band0 still 68 legendary, sum 1,000,068), `FILTER_DEFAULT` (still `'rare'` string), `passesFilter` (string/`.attrs`), `onCombatResult` (win-only, no seed/lootBand/cursor), `dropOne` (3 args), `LOOT_BY_BAND` (old 3.0/14-min argument), `LOOT_DAILY_RATE` (2,110 basis) | ❌ **not landed** (v2 listed only LOOT_DAILY_RATE; v3 lists all six) |
+| **X7** | `design/registry/entities.yaml` | **six entries are stale**: `RARITY_WEIGHTS` (band0 still 68 legendary, sum 1,000,068), `FILTER_DEFAULT` (still `'rare'` string), `passesFilter` (string/`.attrs`), `onCombatResult` (win-only, no seed/lootBand/cursor), `dropOne` (3 args), `LOOT_BY_BAND` (old 3.0/14-min argument), `LOOT_DAILY_RATE` (demoted to toy-run only) | ✅ **landed 2026-12-28** (registry regenerated: RARITY_WEIGHTS, LOOT_DAILY_RATE, dropOne, onCombatResult, LOOT_BY_BAND, X10) |
 | **X8** | `design/gdd/systems-index.md` | system 9's row to **Needs Revision** (still needs re-review after the rewrite) | ❌ **not landed** |
 | **X9** | `floor-and-boss-definitions.en.md` | downstream table **has no system 9 row**; the Chinese row still says `lootTable.dropMultiplier` | ❌ **not landed** |
 | **X10** | `chest-system.md` R4 / F3 | `dropOne(rngState, lootBand, floor)` → `dropOne(seed, eventId, lootBand, floor)`; **one `allocEvent` per item**; chest output must pass `passesFilter` | ❌ **not landed** |
@@ -787,7 +787,7 @@ Chosen because:
 | `game-concept.md` | 221 | anti-pillar "no auto-equipping, no auto-allocating" ← R6's boundary |
 | `game-concept.md` | 390 | "~2,110 items in 24 h" ← **old basis, not used here** (X4) |
 | `game-concept.md` | 455 | "unbounded bag → first thing to break is `JSON.stringify`" ← bag-cap rationale |
-| `game-concept.md` | 515–524 | "active is 23× waiting" ← **does not hold on the 360 ruler** (X4/X5) |
+| `game-concept.md` | 515–524 | economy table now per traversal → active ≈ 157× waiting (W-24) |
 | `counter-rng.md` | R2 / 172 / 190 / 526 | `allocEvent` once per event; `nextUint32` pure, never advancing |
 | `counter-rng.md` | F4 / F4a | `weightedPick(h, weights)` two-arg, returns index; every entry ≥ 1 |
 | `item-and-affix-model.md` | R1 | `Item`'s five fields (`spec` optional, added 2026-12-07) |

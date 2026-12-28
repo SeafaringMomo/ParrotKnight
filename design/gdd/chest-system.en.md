@@ -4,7 +4,7 @@
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-04
 > **Last Verified**: 2026-12-04
-> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-04** — Phase 5 run in-session. Pillars 1 and 2 are served by rules (R5/E4: defeat yields no boss chest but never deducts inventory; R1: accumulation reads elapsed integer seconds and continues while stalled). **One concern, recorded as OQ5**: E3's defence of "keep accumulating while stalled" rests on "chest contents are `lootBand`-limited, so re-farming adds no strength" — true *only while* `ilvl` is stored-and-unused in MVP. If system 3 ever gates affix pools on `ilvl`, a chest opened on floor 12 beats one on floor 11 and stalling becomes a slow strength faucet. The GDD states the defence as conditional rather than universal.
+> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-04** — Phase 5 run in-session. Pillars 1 and 2 are served by rules (R5/E4: defeat yields no boss chest but never deducts inventory; R1: accumulation reads elapsed integer seconds, **and stops while the party is stalled — N-C, 2026-12-25**). **OQ5 is now closed**: E3's old defence of "keep accumulating while stalled" rested on "same band adds no strength", but C-13/D-2 disproved that (same-band draws raise cumulative probability), so accumulation stops when stalled. (The old ilvl-dependency caveat is moot: accumulation no longer runs during a stall, so a stalled player cannot farm a deeper-band chest at all.)
 > **Implements Pillar**: Pillar 1 "death is not the cost, retreat is" (one boss chest per floor; failure only delays, never deducts); Pillar 2 "the road walks itself" (chests accumulate on the clock regardless of where the party is)
 
 ## Summary
@@ -19,8 +19,8 @@ This system does exactly four things: **schedule** (one chest per 36 minutes), *
 
 It has three non-interchangeable duties:
 
-1. **Time → chest count.** One per 36 minutes, capped at 30, so an 8-hour return has 13 chests, 18 hours is exactly 30, and 24 hours equals 72 hours at 30. The cap is not a penalty (concept line 226, "not an absence penalty") but a **deliberate saturation**: chests are the guarantee that "there is something to open when you come back", not the depth reward (concept line 511).
-2. **Chests keep accumulating while the party is stalled.** With the party stopped at a boss and the offline clock still running, chests continue to accumulate. **This is not a hole**: chest contents are bounded by `lootBand`, so re-farming the same band adds no strength and Pillar 6 still holds; and "stop and you get no chests" would turn chests into an absence penalty, directly contradicting concept line 226.
+1. **Time → chest count.** One per 36 minutes. **D-3 caps absence at 6 h, so the real ceiling is 10 chests** (21,600 / 2,160); `CHEST_CAP = 30` is a structural upper bound (integer-overflow guard), **unreachable within 6 h**. The old "8 h → 13 chests, 18 h → 30" figures are pre-D-3 and void.
+2. **Chests stop accumulating while the party is stalled (N-C, 2026-12-25).** After 5 consecutive boss losses the party stalls and no new chests accumulate; those accumulated before the stall are kept and can be opened. **The old "keep accumulating" defence is withdrawn** — C-13/D-2 proved that same-band draws still raise the cumulative probability of drawing the shape the wall needs, so accumulating while stalled would reopen the faucet C-13 closed. "No *new* chests while stalled" is not an absence penalty: existing stock is never deducted (concept line 226 still holds), only time is spent.
 3. **The boss chest is a separate channel.** Once per floor, not counted against the 30, not accumulated over time, and failure only delays without deducting. It is one of the three routes Pillar 6 names as "the only way through".
 
 **It explicitly does not own**: drop contents or rarity (→ 9), item shape or affixes (→ 3), bag capacity or overflow (→ 19), essence pricing (→ 13), floor structure (→ 10), advancement and stalling (→ 16), boss judgement (→ 15).
@@ -37,7 +37,7 @@ It has three non-interchangeable duties:
 
 **Fantasy in one line**: **"The chests are waiting at the door. They're not on the road."**
 
-**Player moment**: back after 8 hours; 13 chests are stacked at the door. They hit "open all", the 13 chests pop open in sequence, 20-some items land in the bag, and one or two of them make "which one do I swap" worth actually thinking about. **No combat, no failure, no time pressure** — just the small question of what to do first now that they are back.
+**Player moment**: back after 8 hours (D-3 counts 6); **10 chests** are stacked at the door. They hit "open all", the 10 chests pop open in sequence, about 15 items land in the bag, and one or two of them make "which one do I swap" worth actually thinking about. **No combat, no failure, no time pressure** — just the small question of what to do first now that they are back.
 
 **Why the fantasy is "waiting" rather than "earned in battle"**: a chest is a **stationary** reward. It requires no action to obtain and does not vanish when the player plays badly (concept 226, "nothing lost or deducted"). This extends Pillar 2 — even *opening* can be set to automatic. If the fantasy were "open good chests by skill", chests would become a third skill axis, colliding with the anti-pillar "no real-time skill axis".
 
@@ -498,7 +498,7 @@ bossChest(lootBand) -> rarity
 | Pair | Interaction |
 |---|---|
 | **`CHEST_INTERVAL_S` ↔ `CHEST_CAP`** | Together they set "hours to saturate": `cap × interval / 3600`. Currently `30 × 36 / 60 = 18 h` (exactly what concept line 509 asks for). **Changing only one breaks this number** — raising the interval to 48 min with the cap unchanged pushes saturation to 24 h. |
-| **`CHEST_TIER_WEIGHTS` ↔ system 9's throughput** | Mean 1.5 items × 13 chests / 8 h ≈ 20 items, about **2.7%** of kill drops in the same window. Raising the weights will not make chests the main throughput; it only nudges that ratio. |
+| **`CHEST_TIER_WEIGHTS` ↔ system 9's throughput** | Mean 1.5 items × 10 chests / 6 h ≈ 15 items, a small fraction of kill drops in the same window. Raising the weights will not make chests the main throughput; it only nudges that ratio. |
 | **`BOSS_CHEST_RARITY` ↔ the band's `level_cap`** | Boss chests are one of the three routes Pillar 6 endorses; dropping band 2 from legendary to epic narrows the strength exit when stuck in band 2. |
 
 **Verified calibration points** (recheck all five after any knob change):
@@ -532,7 +532,7 @@ bossChest(lootBand) -> rarity
 
 **Partially applicable.** `Category: Economy`; this system has input response (clicking to open) but **no real-time element**.
 
-"Feel" here means the **rhythm of opening**: 13 chests should be "a run of quick pops", not "13 confirmations". If every open needed a confirmation the player would treat "open all" as the default — which would mean a single open's feedback is not good enough.
+"Feel" here means the **rhythm of opening**: 10 chests should be "a run of quick pops", not "10 confirmations". If every open needed a confirmation the player would treat "open all" as the default — which would mean a single open's feedback is not good enough.
 
 **Not applicable**: this system produces no moment needing player reaction, and has no failure state. An open cannot "go wrong".
 
@@ -542,13 +542,13 @@ bossChest(lootBand) -> rarity
 
 | Consumer | Reads | Shows |
 |---|---|---|
-| **21** return-summary-panel | `queue.length`, `pending` | "13 chests at the door" |
+| **21** return-summary-panel | `queue.length`, `pending` | "10 chests at the door" |
 | **25** vue-panels | queue, tiers, open results | the open-chest screen; an "open all" button |
 | **25** | `filter` (system 9's) | whether a produced item is filtered (but filtering belongs to 9) |
 
 **Required UI behaviour**:
 
-1. **"Open all"** — opening 13 chests one at a time would feel like a chore
+1. **"Open all"** — opening 10 chests one at a time would feel like a chore
 2. **Tier predictability** — before opening, show whether this chest is 1 item or 3
 3. **An auto-open toggle** — concept lines 69 / 76 promise "auto or manual"
 
@@ -624,14 +624,14 @@ Each is independently verifiable by QA. **The literals below were calculated wit
 |---|---|---|
 | **AC1** | `2,159 s` → 0 chests; `2,160 s` → 1 chest | boundary |
 | **AC2** | `4,319 s` → 1; `4,320 s` → 2 | boundary |
-| **AC3** | 8 h → 13 chests | literal |
+| **AC3** | 6 h → 10 chests; `elapsedSec > 21600` never occurs (20 clamps first) | literal |
 | **AC4** | 18 h → 30 chests (exactly capped) | literal |
 | **AC5** | 24 h → 30; 72 h → 30 (no further growth) | literal |
 | **AC6** | `alreadyHeld = 10`, +8 h → 23 total | literal |
 | **AC7** | **`alreadyHeld = 18`, +8 h → 30 total** (not 31) | divergence point |
 | **AC8** | **`alreadyHeld = 30`, +8 h → still 30** | divergence point |
 | **AC9** | accumulation reads whole seconds only; no `Date.now` / `Math.random` | `grep` |
-| **AC10** | chests keep accumulating while the party is stalled | E3 |
+| **AC10** | when the party is stalled (`consecutiveBossLosses >= 5`), `accumulateChests` returns the same reference: no new chests, no `eventId`, `cursor` unchanged; chests accumulated before the stall are kept | behaviour (N-C) |
 | **AC11** | at 30 held, **no `eventId` is allocated**; `cursor` does not advance | E7 |
 
 ### Group B — Tier and contents (F2, F3, R3, R4)
@@ -706,7 +706,7 @@ Each is independently verifiable by QA. **The literals below were calculated wit
 
 - **The three chest tiers = 1/2/3 items** — user decision 2026-12-04.
 - **The 30 excludes boss chests** — user decision 2026-12-04.
-- **Accumulation continues while stalled** — user decision 2026-12-04.
+- **Accumulation stops while stalled** — N-C, 2026-12-25, superseding the 2026-12-04 decision.
 - **`eventId` is allocated at accumulation** — R8, a direct C-3 requirement.
 
 > **OQ5 is the only place this system's argument depends on someone else's implementation choice.** E3's defence ("re-farming while stalled adds no strength") holds in MVP because `ilvl` is unused. If system 3 later lets `ilvl` decide affix pools, a high-floor chest in the same band becomes better than a low-floor one and E3 must be re-argued — either accept that "stalled on a high floor does slowly make you stronger", or make `ilvl` not advance while stalled. That should not be assumed away quietly inside this system.

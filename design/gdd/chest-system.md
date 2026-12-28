@@ -9,7 +9,7 @@
 
 ## Summary
 
-本系统**排程、累积、封顶并开启宝箱**，但**不滚内容**——内容由系统 9 的 `dropOne` 产出，本系统只决定「开几次」。它是「回来时有东西可开」这条承诺的执行者：每 36 分钟累积一个箱，30 个封顶，18 小时触及。Boss 箱不占这 30 个名额，每层一次，失败只是延迟。
+本系统**排程、累积、封顶并开启宝箱**，但**不滚内容**——内容由系统 9 的 `dropOne` 产出，本系统只决定「开几次」。它是「回来时有东西可开」这条承诺的执行者：每 36 分钟累积一个箱，30 个封顶，停滞期间停止累积（N-C）。**真实缺席的收益上限是 6 小时（D-3），即最多 10 个箱** —— `CHEST_CAP = 30` 是结构性上界，不会被触及。Boss 箱不占这 30 个名额，每层一次，失败只是延迟。
 
 > **Quick reference** — Layer: `Core` · Priority: `MVP` · Key deps: `loot-and-auto-pickup`（9）、`counter-rng`（2）、`floor-and-boss-definitions`（4）
 
@@ -19,8 +19,8 @@
 
 它有三个不可交换的职责：
 
-1. **时间 → 箱数。** 36 分钟一个，30 个封顶，所以 8 小时回来有 13 个箱、18 小时恰好 30 个、24 小时与 72 小时一样是 30 个。这个上限不是惩罚（概念第 226 行「不丢不扣」），而是**有意的饱和**：宝箱是「回来时有东西可开」的保证，不是深度奖励（概念第 511 行）。
-2. **队伍停住时箱子照累。** 队伍卡在 Boss 前、离线时钟仍在流逝，宝箱继续累积。**这不是漏洞**：宝箱内容受 `lootBand` 限制，同 band 刷箱不产生新强度，Pillar 6 仍成立；而「停下来就没有箱子」会把宝箱变成缺席惩罚，与概念第 226 行直接冲突。
+1. **时间 → 箱数。** 36 分钟一个。**D-3 之后缺席被钳到 6 h，所以真实上限是 10 箱**（21,600 / 2,160）；`CHEST_CAP = 30` 是结构性上界（防整数越界），**6 h 内不可达**。旧稿的「8 h → 13 箱、18 h → 30 箱」是 D-3 之前的数字，已作废。
+2. **队伍停住时箱子不再累（N-C，2026-12-25）。** 队伍 5 连败停住后，宝箱**停止累积**；停滞前已累积的保留可开。**旧稿写「照累」，理由是「同 band 刷箱不产生新强度」——该论证已被 C-13/D-2 证伪**（同 band 的每次抽取仍提升拿到目标形状的累积概率）。若停滞时继续累箱，就等于绕过 C-13 关掉的战斗掉落水龙头，Pillar 6「等更久买不到新形状」失效。「停下来没有**新**箱」不是缺席惩罚：已有库存不扣（概念第 226 行仍成立），付的是时间而非物品。
 3. **Boss 箱是另一条通道。** 每层一次、不占 30 个名额、不再累积、失败只延迟不扣除。它是 Pillar 6 点名的「唯一过关的路」之一。
 
 **它明确不拥有**：掉落内容与稀有度（→ 9）、物品形状与词条（→ 3）、背包上限与溢出（→ 19）、essence 定价（→ 13）、层的结构（→ 10）、推进与停滞（→ 16）、Boss 判定（→ 15）。
@@ -59,7 +59,7 @@
 | Boss 箱必须**和普通箱分开数** | R6：不占 30 名额 |
 | 开箱**可以完全不看** | R7：自动开启，一次 `allocEvent` 排好 |
 
-**这个幻想不承诺什么**：它**不**承诺「箱子越久越好」。18 小时后 24 小时与 72 小时一样是 30 个（R5），这是有意的饱和——深度奖励由层数与 Boss 箱承担（概念 511）。
+**这个幻想不承诺什么**：它**不**承诺「箱子越久越好」。D-3 之后缺席最多计入 6 h → 10 箱，更长的缺席不再多给一个箱（**超出 6 h 的每一分钟都是死的**），这正是 Pillar 6 要的——深度奖励由层数与 Boss 箱承担（概念 511）。
 
 **镜头备注（economy-designer / systems-designer）**：economy-designer 指出，若 Boss 箱「保证顶级」按绝对稀有度实现，band 0 会直接产出传奇，与系统 3 OQ1（band 0 不出破甲装备）冲突，所以必须改成**相对本 band 的最高可得**。systems-designer 指出，`dropOne` 每次推进 `cursor`，所以一个三件档的箱子会推进 3 次——**开箱顺序会改变后续所有掉落**，必须把开箱排进 C-3 的固定链里，不能由 UI 的点击顺序决定。
 
@@ -73,7 +73,20 @@
 每经过 CHEST_INTERVAL_S = 2160 整秒（36 分钟），chests.queue 增加 1。
 ```
 
-累积只读**流逝的整秒数**（`elapsedSeconds`），不读 `Date.now()`，不看在线 tick 率。这与系统 10 的 `stepFloor` 同一条 C-3 纪律。队伍卡在 Boss 前、离线时钟仍在走，**箱子照累**（用户裁定 2026-12-04）——理由：概念第 226 行「宝箱不是缺席惩罚」，且宝箱内容受 `lootBand` 限制，同 band 刷箱不产生新强度。
+累积只读**流逝的整秒数**（`elapsedSeconds`），不读 `Date.now()`，不看在线 tick 率。这与系统 10 的 `stepFloor` 同一条 C-3 纪律。
+
+**但累积在停滞期间停止（N-C，2026-12-25 裁定，取代 2026-12-04 的「箱子照累」）。**
+
+```
+dueCount = isStalled(progression) ? 0 : scheduledChests(elapsedSec, alreadyHeld)
+accumulateChests(chests, cursor, dueCount, lootBand)   # 停滞时 dueCount = 0 → 原样返回
+```
+
+`isStalled` 是系统 16 的**纯谓词**（`consecutiveBossLosses >= STALL_THRESHOLD`），**不是 `canWalk`** —— `canWalk` 在 `check-budget`（一次缺席内第 3 次检验）与 `floor-cap`（通关）时也为假，那些情形**不该**停宝箱。**门由调用方（系统 18 / 在线循环）计算后以 `dueCount = 0` 表达**；本系统仍然只收一个整数，不持有、不读 `progression`。
+
+> **为什么推翻 2026-12-04 的裁定（这是 N-C 的核心）。** 旧裁定的理由是「宝箱内容受 `lootBand` 限制，同 band 刷箱不产生新强度」。**C-13/D-2 已证明这条论证是错的**：同 band 的每一次箱子都是一次**独立同分布的抽取**，而墙要的是**特定形状**，所以 `P(拿到答案)` 严格随抽取次数单调。封住速率（`lootBand`、`CHEST_CAP`、`level_cap`）都不封**累积概率**。只要宝箱在停滞期间继续累、继续开，C-13 关掉的「战斗掉落」水龙头就被宝箱这一条重新打开，Pillar 6「等更久买不到新形状」就是假的。
+>
+> **「不丢不扣」仍然成立。** 停止的是**新增**，不是已有：停滞前累积的箱子一个不丢、照常可开（R2、R5 不变）。这与概念第 226 行「宝箱不是缺席惩罚」不冲突——玩家付的是**时间**（停滞期间不产出新箱），不是**已有库存**。
 
 **R2 — 30 封顶，到顶即停，绝不扣减。**
 
@@ -94,13 +107,9 @@ CHEST_TIER_ITEMS   = [1, 2, 3]           # 档 1/2/3 各产出 1/2/3 件
 
 **R4 — 内容由系统 9 的 `dropOne` 产出，本系统只决定开几次。**
 
-```
-openChest(chest, lootBand, floor) -> { items, rngState' }
-  t = CHEST_TIER_ITEMS[chest.tier]
-  for i in 0 .. t−1:
-      { item, rngState } = dropOne(rngState, lootBand, floor)
-      items.push(item)
-```
+**函数体见 F3 的 `openChest`，本节不重复定义（C-5，2026-12-25）。** 唯一契约是：每件 `i` 先派生 `h_i = hash32(seed, RNG_DOMAIN.CHEST, eventId, i)`，再调 `dropOne(seed, h_i, lootBand, floor)`。本系统**不**调用 `allocEvent` 来开箱（序号在累积时已分配），也**不**自己抽稀有度、部位或 `affixSeed`。
+
+> **旧稿这里写的是 `dropOne(rngState, lootBand, floor)` 三参循环，已删除（C-5）。** 那个签名在任何一份文档里都不存在：系统 9 的 `dropOne` 是 `(seed, subject, lootBand, floor)`，且 `rngState` 不是它的参数。照旧稿实现会对不上 9 的 F2，且会让「三件档」与「一箱一序号」互斥。
 
 **本系统绝不自己写稀有度权重、绝不自己抽部位、绝不自己派生 `affixSeed`。** 系统 9 的 `dropOne` 是唯一入口；两条掉落路径若各写一遍，宝箱与杀怪的掉落逻辑会漂移（系统 9 第 506 行已把这条列为反向义务）。
 
@@ -180,7 +189,7 @@ accumulateChests(chests: ChestsSlice, cursor: uint32, dueCount: int, lootBand: i
 
 - `dueCount = 0` → 原样返回（同引用），`cursor` 不动。
 - 队列到 `CHEST_CAP` 后**停止追加且不分配 `eventId`**（R1/R5：被丢弃的箱不推进 cursor）。
-- 不读时钟、不读系统 16 的停滞状态；`lootBand` 由调用方传入。
+- **停滞期间 `dueCount = 0`**（N-C）：调用方从 16 的 `isStalled` 求出停滞，停滞时传 `dueCount = 0`，本函数原样返回、不分配 `eventId`、`cursor` 不动。本函数**不读时钟、不持有 `progression`**——它只按调用方给的增量追加，这正是它保持纯函数的理由。
 
 > **为什么必须有这个函数（N-5）。** 系统 18 的调用链写了 `accumulateChests(chests, cursor, dueCount)`（`offline-simulation.md:99,123,127`），但本系统只有 `stepChests(elapsedSeconds)`——**名字和形状都不是同一个东西**。`stepChests` 收的是「经过多少秒」，它无法表达 18 需要的「只补这几箱」的增量语义（18 显式警告：每 tick 喂累计秒会重复累加，`t=2160→1、2161→2、4320→4`）。两者分工：`scheduledChests` 求应得数，`accumulateChests` 只做增量追加。
 
@@ -192,7 +201,7 @@ accumulateChests(chests: ChestsSlice, cursor: uint32, dueCount: int, lootBand: i
 
 | 系统 | 硬/软 | 接口 | 双向一致？ |
 |---|---|---|---|
-| **9** loot-and-auto-pickup | **硬** | `dropOne(rngState, lootBand, floor)`；`RARITY_WEIGHTS[lootBand]` | ✅ 系统 9 第 484 / 506 行已列本系统 |
+| **9** loot-and-auto-pickup | **硬** | `dropOne(seed, subject, lootBand, floor)`（一箱一序号，每件派生 subject，C-5）；`RARITY_WEIGHTS[lootBand]` | ✅ 系统 9 已列本系统，C-5 后签名一致 |
 | **2** counter-rng | **硬** | `allocEvent`（累积时一次/箱）、`nextUint32(seed, CHEST, eventId, i)`、`weightedPick(h,w)`；`RNG_DOMAIN.CHEST = 3` | ✅ 系统 2 第 192 / 509 行已列本系统 |
 | **3** item-and-affix-model | **软**（经 9） | 无直接接口——本系统不感知物品形状 | ✅ 系统 3 第 176 / 493 行：本系统不感知形状 |
 
@@ -260,12 +269,14 @@ scheduledChests(elapsedSec, alreadyHeld) = clamp(floor(elapsedSec / CHEST_INTERV
 | `4,319` s | 1 |
 | `4,320` s | 2 |
 | 8 h | 13 |
-| 18 h | 30（恰好封顶） |
+| 18 h | 30（恰好封顶——**D-3 之后不可达**，仅示公式形状） |
 | 24 h / 72 h | 30（**不再增长**） |
 | `alreadyHeld = 10`，新增 8 h | `clamp(13, 0, 20) = 13` → 共 23 |
 | `alreadyHeld = 30` | 0 |
 
 **不变量:** 结果恒为整数；`alreadyHeld + 结果 ≤ 30`；同一 `(elapsedSec, alreadyHeld)` 恒同结果。
+
+> **8 h / 18 h / 24 h / 72 h 四行是**公式**在没有收益上限时的行为，不是真实缺席。** D-3 之后，20 在调用 18 之前把缺席钳到 `IDLE_GAIN_CAP_SEC = 21600`（6 h），所以本系统**永远看不到** `elapsedSec > 21600`。6 h → **10 箱**。18 h 的「恰好封顶」与 24 h / 72 h 的「不再增长」因此不可达，保留它们只为说明公式本身的形状（若将来收益上限变化）。**真实缺席的箱数上界是 10，不是 30。**
 
 > **`clamp` 的第三位是 `CHEST_CAP − alreadyHeld`，不是 `CHEST_CAP`。** 这是唯一容易写错的地方：写成 `clamp(n, 0, 30)` 会让「已有 10 个、再来 8 小时」加到 30，而正确值是 23。**封顶作用于最终持有数，不作用于单次增量。**
 
@@ -305,11 +316,15 @@ The `openChest` formula is defined as:
 openChest(chest, lootBand, floor) -> { items, rngCursor }
   t = CHEST_TIER_ITEMS[chest.tier − 1]              # 1 / 2 / 3
   for i in 0 .. t−1:
-      h_i = nextUint32(seed, CHEST, chest.eventId, i)  # 纯函数，不推进 cursor
-      item = rollItemFromBand(lootBand, floor, h_i)    # 走系统 9 的 dropOne 路径
+      h_i  = hash32(seed, RNG_DOMAIN.CHEST, chest.eventId, i)   # 派生的 subject，纯函数、不推进 cursor
+      item = dropOne(seed, h_i, lootBand, floor)                 # 系统 9 的唯一产出入口
       items.push(item)
   return { items, rngCursor }                          # cursor 不变
 ```
+
+> **`i` 不会撞车，因为 9 的 `dropOne` 用 `h_i` 作为它自己三处取样（0/1/2）的 `subject`，而不是把 `i` 传进去（C-5 裁定，2026-12-25）。** 旧稿写 `rollItemFromBand(lootBand, floor, h_i)` 并注「走系统 9 的 `dropOne` 路径」，却没有落成可调用的函数；若把 `i` 直接当 `dropOne` 的 subject，`i=1` 会解析到 9 的 `index=1`，与 `i=0` 的取值空间重叠——三件档会给出重复物品。现在每个 `h_i` 是**互不相同**的 subject，`dropOne` 内部再取 `(0,1,2)`，所以 `t` 件互不相同。
+>
+> **一箱一序号（C-5 裁定）。** `chest.eventId` 在**累积时**由 `allocEvent` 分配一次（R2 / R9 的 `accumulateChests`），开箱只**消费**它，绝不推进 `cursor`。这样手动开箱的点击顺序不影响任何值（R8），也满足「一个箱只占一个序号」。
 
 **Variables:**
 
@@ -386,17 +401,23 @@ bossChest(lootBand) -> rarity
 
 ### E2 — 玩家挂 72 小时
 
-**若 72 小时未登录**：F1 给 30（封顶），与 24 小时相同。
+**若 72 小时未登录**：20 在交给 18 之前已把缺席钳到 `IDLE_GAIN_CAP_SEC = 21600`（6 h，D-3），所以本系统实际只看到 6 h → F1 给 **10**。
 
-**处置**：**接受，这是设计**。概念第 511 行明确「18 小时之后不再增长」是有意的饱和；宝箱是「回来有东西可开」的保证，不是深度奖励。若玩家因此觉得「挂久没用」，那正是 Pillar 6 要的——深度奖励在层数与 Boss 箱，不在等待时长。
+**处置**：**`CHEST_CAP = 30` 在 6 h 上限下不可达**（30 × 2160 s = 18 h > 6 h）。这是常量与收益上限的分工：`CHEST_CAP` 仍是队列的**结构性上界**（防止一个整数越界或一个 bug 无界增长），`IDLE_GAIN_CAP_SEC` 才是**设计上的收益上界**。两者不必相等，也不该合并。
+
+> **旧稿的「18 小时触及 / 18 小时之后不再增长」是 D-3 之前的说法，现已被取代。** 旧饱和属于「封住速率」的一类（C-13 已证明它不封累积概率）；现在的收益上界是 **6 小时**，由系统 20 在调用 18 之前钳制。F1 的 18 h / 24 h / 72 h 三行因此只描述**公式**在无上限输入下的行为，**真实缺席永远到不了**——见 F1 边界表下方的注记。概念 Pillar 2 表（`game-concept.md` 第 158 行）的「宝箱上限 30」同此处理：它是常量，不是会被触及的饱和点。
 
 ### E3 — 队伍卡在 Boss 前，离线仍在流逝
 
-**若队伍 5 连败停在第 12 层 Boss 前，玩家又走了 8 小时**：宝箱**照常累积 13 个**（R1）。
+**若队伍 5 连败停在第 12 层 Boss 前，玩家又走了 8 小时**：**不再累积新箱**（R1 的停滞门，N-C 2026-12-25）。停滞前已累积的箱子保留、可开。
 
-**处置**：**这是有意的**（用户裁定 2026-12-04）。理由两条：概念第 226 行「宝箱不是缺席惩罚」；且宝箱内容受 `lootBand` 限制，第 12 层是 band 2，箱子只出 band 2 的东西，而玩家**本来就在 band 2**——重复刷同 band 不产生新强度，Pillar 6 仍成立。若宝箱在停滞时停止累积，玩家会失去「回来时有东西可开」的保证，却换不来任何 Pillar 6 的收益（因为 band 已经封顶）。
+**处置**：**这是 N-C 的裁定，取代 2026-12-04 的「照常累积 13 个」。**
 
-> **与系统 16 的分工。** 停滞判定（5 连败）归系统 16；本系统**不读**停滞状态，只读流逝时间。这不是遗漏——若本系统读停滞状态，它就需要一个「我卡住了」的标志位，而那是系统 16 的状态，重复持有会分叉。
+> **旧辩护已撤回。** 旧稿写「宝箱内容受 `lootBand` 限制、同 band 不产生新强度，所以 Pillar 6 仍成立」。**这条论证正是 C-13/D-2 证伪的那一条**：每次开箱是一次独立同分布抽取，`P(拿到墙需要的那个形状)` 随抽取次数严格单调上升，所以「同 band」不等于「无新强度」——它等于「以更低的概率继续供给新形状」。既然 C-13 已经让系统 9 在停滞时停止战斗掉落（R3b），宝箱若继续累积就等于把同一个水龙头换个入口重新打开，C-13 白做。
+>
+> **代价与边界。** 停滞期间玩家确实「没有新箱」。这是有意的：停滞的定义就是**这个答案错了，该玩家判断了**，而不是该再等。玩家的新形状来源是 **Boss 箱**（R5，要求提交新配装）与 **essence 定向**，两条都要求判断，不是等待。停滞前累积的箱子全部保留，符合「不丢不扣」。
+
+**与系统 16 的分工。** 停滞判定归系统 16；本系统**不持有**停滞状态，只调它的纯谓词 `isStalled(progression)`。这与「本系统不读 `canWalk`」一致——`canWalk` 混了 `check-budget` 与 `floor-cap` 两种非停滞情形，用它会让通关玩家也停止累积。
 
 ### E4 — Boss 失败后再次挑战
 
@@ -420,7 +441,7 @@ bossChest(lootBand) -> rarity
 
 **若一个箱在 `queue` 满 30 时出生**：**不分配 `eventId`**，所以 `cursor` 不推进。
 
-**处置**：这是 R8 的一处细节但很关键。若先分配再丢弃，`cursor` 会随挂机时长一直涨（实测：18 h 差 0，**24 h 差 10**，**72 h 差 90**）。这些序号永不被消费，但它们会改变 `cursor` 的**值**——而 `cursor` 是存档字段，且《信封》的迁移会把它当作需要保留的状态。**序号只发给会存在的箱。**
+**处置**：这是 R8 的一处细节但很关键。若先分配再丢弃，`cursor` 会随挂机时长一直涨。**D-3 之后这条路径在 MVP 内不可达**：6 h 只产 10 箱，`queue` 永远到不了 `CHEST_CAP = 30`，所以「满 30 丢弃」不会发生。规则仍保留（`CHEST_CAP` 是可调 20–40 的结构性上界；若将来抬高 `IDLE_GAIN_CAP_SEC` 或降低 `CHEST_CAP`，该路径复活），但**当前没有玩家能触发它**——旧稿的「18 h 差 0 / 24 h 差 10 / 72 h 差 90」是 D-3 之前的测算，已作废。**序号只发给会存在的箱**这条不变。
 
 ### E8 — 同时有 `pending` 与满 `queue`
 
@@ -434,7 +455,7 @@ bossChest(lootBand) -> rarity
 
 | 系统 | 硬/软 | 接口 | 双向一致？ |
 |---|---|---|---|
-| **9** loot-and-auto-pickup | **硬** | `dropOne(rngState, lootBand, floor)`；`RARITY_WEIGHTS[lootBand]` | ✅ 系统 9 第 484 / 506 行已列本系统 |
+| **9** loot-and-auto-pickup | **硬** | `dropOne(seed, subject, lootBand, floor)`（一箱一序号，每件派生 subject，C-5）；`RARITY_WEIGHTS[lootBand]` | ✅ 系统 9 已列本系统，C-5 后签名一致 |
 | **2** counter-rng | **硬** | `allocEvent`（累积时一箱一次）、`nextUint32(seed, CHEST, eventId, i)`、`weightedPick(h,w)`；`RNG_DOMAIN.CHEST = 3` | ✅ 系统 2 第 192 / 509 行已列本系统 |
 | **3** item-and-affix-model | **软**（经 9） | 无直接接口——本系统不感知物品形状 | ✅ 系统 3 第 176 / 493 行：本系统不感知形状 |
 
@@ -478,8 +499,8 @@ bossChest(lootBand) -> rarity
 
 | 旋钮 | 当前值 | 来源 | 安全范围 | 调高的后果 | 调低的后果 |
 |---|---|---|---|---|---|
-| `CHEST_INTERVAL_S` | **2160**（36 min） | 本系统 | 1800–3600（30–60 min） | 8 h 拿不到 13 个；18 h 封不了顶，30 上限变成永不生效 | 8 h 就顶满 30，让最常见的缺席永远撞上限（概念点名的失效模式） |
-| `CHEST_CAP` | **30** | 本系统 | 20–40 | 挂久一点更赚，与「宝箱不是深度奖励」背离 | 18 h 前就封顶，8 h 常态缺席拿不满 |
+| `CHEST_INTERVAL_S` | **2160**（36 min） | 本系统 | 1800–3600（30–60 min） | 6 h 少拿箱，单次回归的开箱量下降 | 6 h 内箱更多，但 D-3 的 6 h 收益上限不变，只是同一窗口内更密 |
+| `CHEST_CAP` | **30** | 本系统 | 20–40 | （D-3 后 6 h 只给 10 箱，此旋钮在 MVP 内不再是约束） | （同上；它降为结构性上界，不再是设计饱和点） |
 | `CHEST_TIER_WEIGHTS` | **`[60, 30, 10]`** | 本系统 | 各项 ≥ 1，合计任意 | 高档更多，箱均件数上升（当前 1.5） | 箱均件数下降，宝箱的存在感变弱 |
 | `BOSS_CHEST_RARITY` | **`{0:rare, 1:epic, 2:legendary}`** | 本系统 | 每档可下移不可上移 | 上移会跨 band 供应强度（band 0 给传奇 = 系统 9 D7 的坑） | 下移会让 Boss 箱不再「比本层其它掉落好一档」 |
 
@@ -496,7 +517,7 @@ bossChest(lootBand) -> rarity
 
 | 配对 | 交互 |
 |---|---|
-| **`CHEST_INTERVAL_S` ↔ `CHEST_CAP`** | 二者共同决定「几小时封顶」：`cap × interval / 3600`。当前 `30 × 36 / 60 = 18 h`（概念第 509 行点名要的正是 18）。**只调一个会破坏这个数**——调 interval 到 48 min 而 cap 不变，封顶推到 24 h。 |
+| **`CHEST_INTERVAL_S` ↔ `CHEST_CAP` ↔ `IDLE_GAIN_CAP_SEC`** | 三者共同决定真实箱数上限。`cap × interval / 3600 = 18 h` 是**结构性**封顶；但 D-3 的 `IDLE_GAIN_CAP_SEC = 6 h` 更低，所以**真实上界 = min(18 h, 6 h) = 6 h → 10 箱**。三个数任一改动都须复核「真实上界」。 |
 | **`CHEST_TIER_WEIGHTS` ↔ 系统 9 的产量** | 箱均 1.5 件 × 13 箱/8 h ≈ 20 件，占同期杀怪掉落约 **2.7%**。权重调高不会让宝箱成为主力，只会略微抬高这个比例。 |
 | **`BOSS_CHEST_RARITY` ↔ band 的 `level_cap`** | Boss 箱是 Pillar 6 认可的三条路之一；若把 band 2 从 legendary 降到 epic，band 2 卡关时的强度出口会变窄。 |
 
@@ -508,7 +529,7 @@ bossChest(lootBand) -> rarity
 | 4 h | 6 | 概念第 504 行 |
 | 8 h | 13 | 概念第 505 行 |
 | 12 h | 20 | 概念第 506 行 |
-| 18 h | 30（封顶） | 概念第 507 行 |
+| 6 h（真实上界） | 10 | D-3 的 `IDLE_GAIN_CAP_SEC` |
 
 **当前常量精确复现概念表的所有五行**（已用 Python 验算 2026-12-04）。
 
@@ -576,7 +597,7 @@ bossChest(lootBand) -> rarity
 |---|---|---|
 | `game-concept.md` | 69 | 「玩家会给离线设成自动开箱」← R7 自动模式 |
 | `game-concept.md` | 76 | 「宝箱三档 + Boss 箱，上限 30」← R3/R5/R2 |
-| `game-concept.md` | 104 / 141 | 「失去的是时间与本层 Boss 箱」（每层一次，失败只是延迟）← R5/E4 |
+| `game-concept.md` | 104 / Pillar 1 | 「一次 Boss 失败结束本次缺席，Boss 箱只是延迟不丢」（W-15，2026-12-28 改写）← R5/E4 |
 | `game-concept.md` | 158 | 「宝箱上限 30，只封宝箱」← R2 |
 | `game-concept.md` | 226 | 「不是缺席惩罚……不丢不扣」← R1/R2/E3 |
 | `game-concept.md` | 372 | 「30 封顶不是停滞」← R2 的说明 |
@@ -624,13 +645,13 @@ bossChest(lootBand) -> rarity
 | **AC1** | `2,159 s` → 0 箱；`2,160 s` → 1 箱 | 边界 |
 | **AC2** | `4,319 s` → 1；`4,320 s` → 2 | 边界 |
 | **AC3** | 8 h → 13 箱 | 字面量 |
-| **AC4** | 18 h → 30 箱（恰好封顶） | 字面量 |
+| **AC4** | 6 h（21,600 s）→ 10 箱；`elapsedSec > 21600` 不出现（20 已钳）。18 h → 30 的公式值仍可单测 `scheduledChests(64800, 0) = 30`，但它对应**不可达的输入** | 字面量（公式）+ 边界（真实上界） |
 | **AC5** | 24 h → 30；72 h → 30（不再增长） | 字面量 |
 | **AC6** | `alreadyHeld = 10`，+8 h → 共 23 | 字面量 |
 | **AC7** | **`alreadyHeld = 18`，+8 h → 共 30**（不是 31） | 分叉点 |
 | **AC8** | **`alreadyHeld = 30`，+8 h → 仍 30** | 分叉点 |
 | **AC9** | 累积只读整秒，不调用 `Date.now` / `Math.random` | `grep` |
-| **AC10** | 队伍停滞时宝箱照常累积 | E3 |
+| **AC10** | 队伍停滞（`consecutiveBossLosses >= 5`）时 `accumulateChests` 返回原引用：不新增箱、不分配 `eventId`、`cursor` 不动；停滞前已累积的箱保留 | 行为（N-C） |
 | **AC11** | 已有 30 个时**不分配 `eventId`**，`cursor` 不推进 | E7 |
 
 ### B 组 — 档位与内容（F2、F3、R3、R4）
@@ -673,7 +694,7 @@ bossChest(lootBand) -> rarity
 | # | 断言 | 验证方式 |
 |---|---|---|
 | **AC32** | 本系统只经 `dropOne` 取内容，无第二条路径 | `grep` |
-| **AC33** | 本系统不读系统 16 的停滞状态 | `grep` |
+| **AC33** | 本系统**不持有**停滞状态：grep 无 `consecutiveBossLosses` 赋值；停滞只经 16 的 `isStalled(progression)` 读取，且门**不是** `canWalk` | `grep` + 行为（N-C） |
 | **AC34** | `queue` / `pending` 是两个独立集合 | 类型/断言 |
 | **AC35** | 本系统对同一 `(savedState, elapsedSec)` 恒同输出 | 纯度 |
 
