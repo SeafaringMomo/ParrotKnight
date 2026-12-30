@@ -270,7 +270,7 @@ if [ "$CMD" = next-id ] && [ "$KIND" != tr ]; then
   # four digits, the rest three (season none). Starting numbers are 1.
   # (pat) with its opening paren: bash 3.2 misparses a bare pat) inside $( ).
   NLIST=$(case "$KIND" in
-    (adr) files docs/architecture 'adr-*.md' ;;
+    (adr) files docs/architecture '[Aa][Dd][Rr]-*.md' ;;
     (bug) files production/qa/bugs 'bug-*.md' -i ;;
     (asset) [ -f design/assets/asset-manifest.md ] && echo design/assets/asset-manifest.md
             files design/assets/specs '*.md' ;;

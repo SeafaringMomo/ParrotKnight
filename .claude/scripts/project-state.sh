@@ -266,7 +266,7 @@ SYSIDX=""
 [ -f design/gdd/systems-index.md ] && SYSIDX="design/gdd/systems-index.md"
 
 GDD=$(count design/gdd -maxdepth 1 -type f -name '*.md')
-ADR=$(count docs/architecture -maxdepth 1 -type f -name 'adr-*.md')
+ADR=$(count docs/architecture -maxdepth 1 -type f -name '[Aa][Dd][Rr]-*.md')
 STORY=$(count production/epics -type f -name 'story-*.md')
 PROTO=$(count prototypes -mindepth 1 -maxdepth 1 -type d)
 SPRINT=$(count production/sprints -maxdepth 1 -type f -name '*.md')
@@ -288,7 +288,7 @@ row source_files "$SRC_FILES" "$SSRC"
 row concept "$CONCEPT" "$( [ -n "$CONCEPT" ] && echo found || echo absent )"
 row systems_index "$SYSIDX" "$( [ -n "$SYSIDX" ] && echo found || echo absent )"
 row gdd_files "$GDD" "design/gdd/*.md"
-row adr "$ADR" "docs/architecture/adr-*.md"
+row adr "$ADR" "docs/architecture/[Aa][Dd][Rr]-*.md"
 row story "$STORY" "production/epics/**/story-*.md"
 row prototype "$PROTO" "prototypes/*/"
 row sprint "$SPRINT" "production/sprints/*.md"
