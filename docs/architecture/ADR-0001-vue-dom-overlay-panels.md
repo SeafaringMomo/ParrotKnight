@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 > **Who may move this to `Accepted`: the user, or `technical-director` on the
 > user's explicit confirmation.** This ADR was drafted during system 25's design
@@ -14,7 +14,7 @@ Proposed
 
 ## Last Verified
 
-2026-12-24
+2026-12-29
 
 ## Decision Makers
 
