@@ -1,0 +1,1067 @@
+
+##### attribute-points-and-respec
+
+**上游（3 个，全部已有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **7** xp-and-levels | **硬** | `unspentPoints`、`spendPoint` 语义；上界 `level − 1` | ✅ 系统 7 第 167 / 398 行已列本系统 |
+| **5** attributes-and-derived-stats | **硬** | 四个属性名；`attr` 合成公式的输入项 | ✅ 系统 5 第 45 行点名 respec |
+| **8** equipment-and-statblock | **硬** | `submittedBuild.points` 的形状（答其 OQ1）；`equip` 片组装权 | ✅ 系统 8 第 651 行把 OQ1 交给本系统 |
+
+**下游（2 个，全部未有 GDD）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **15** boss-build-check | **硬** | `submittedBuild.points`（经 8 组装） |
+| **17** failure-diagnosis | **软** | 当前分配，用于诊断措辞 |
+
+**同时调用（非依赖）**：
+
+| 系统 | 接口 | 状态 |
+|---|---|---|
+| **16** run-progression | 提交配装是重试的前提 | ✅ 字段已在信封 |
+| **25** vue-panels | 加点界面 | ⚠ 未设计 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 7 的 `spendPoint` 必须拒绝 `unspentPoints = 0` | 点数可为负，守恒式失效 |
+| 系统 5 必须接受 `points × POINT_VALUE` 作为 `attr` 的一项 | 加点无处生效 |
+| 系统 8 必须原样并入 `points`，不再缩放 | 同一个 2 被乘两次 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 15 必须读 `submittedBuild.points`，不得自己再算属性 | 两套属性计算分叉 |
+| 系统 8 必须校验守恒式（等号非上界） | 作废的 respec 静默多发点数 |
+
+**本系统明确不做**：不数等级（→ 7）、不合属性（→ 5）、不组装 `submittedBuild`（→ 8）、不判 Boss（→ 15）、**不拥有任何片**。
+
+
+##### attributes-and-derived-stats
+
+**上游：无。** 本系统零依赖，是索引里五个零依赖系统之一（其余四个：1 状态信封、2 计数器 RNG、4 楼层定义、3 物品词条）。它的五个输入全部来自数据文件或本系统自己的常量，没有任何一个需要先读另一个系统的输出。
+
+> **零上游是刻意的，不是巧合。** 属性系统若依赖任何系统（例如"依赖装备才能算出属性"），它就无法在 Stage A 的纯规则原型里独立测试，也无法成为系统 6 的稳定地基。系统 8 负责把装备合成五个整数，**那是一个调用方，不是依赖**：本系统可以被调用 100 次、每次用不同的五个数字，它不知道也没必要知道这些数字从哪来。
+
+**下游（本系统 → 他们）：**
+
+| 系统 | 关系的硬/软 | 数据接口 |
+|---|---|---|
+| **6 combat-resolution** | **硬** — 没有派生值就没有战斗 | 入：`damage(POW, enemyArmor, PEN)`、`atkPeriodMs(SPD)`、`maxHp(HP)`、`DR(VIT, incomingPEN)`、`ccReduction(RES)` 与 `stunMs_eff(RES, stunMs_base)`。出：无（6 消费完就结束） |
+| **8 equipment-and-statblock** | **硬** — 8 必须产出本系统能吃的五个整数 | 出：`{POW, SPD, RES, VIT, HP}` 五个整数 + `PEN` 一个有理数。8 **不得**输出派生值 |
+| **15 boss-build-check** | **硬** — 墙的构造条件由派生值定义 | 入：玩家的一整套派生值 + Boss 的 `{armor, hp, damage, period, incomingPEN, stun, requiresAxis}` |
+| **17 failure-diagnosis** | 软 — 17 读 15 的 evidence，不直接读本系统 | 间接：17 的"失败的轴"必须能映射回五属性之一 |
+| **18 offline-simulation** | **硬** — C-3 要求它重放本系统 | 入：同样的纯函数，1 秒 tick。**18 不得自己实现属性数学** |
+| **25 vue-panels**（Stage B） | 软 — UI 只展示不计算 | 入：五个派生值 + 五个原始值 |
+
+**反向义务（本系统要求他们做的）：**
+
+- **系统 3（物品词条）必须保证**：破甲是百分比且加算上限 0.90；百分比词条加算不相乘；百分比以整数千分比存储；同一属性上不同时出现正负百分比词条；词条池包含五属性（含 `HP`）。
+- **系统 4（楼层定义）必须保证**：
+  - 每层敌人的 `armor ≥ 0`，且护甲落在 §Tuning Knobs 的安全表内（否则最优解退化为"速归零"）。
+  - 提供 `incomingPEN ∈ [0, 0.90]`（打我方的破甲）——这是「Boss 破甲穿透防御」诊断成立的硬前提。
+  - **每个 band（至少 band 2–3）至少定义一个会眩晕的敌人**，并提供其 `stunMs_base`——这是韧（减控）不以死属性存在的硬前提。**缺失则韧在该 band 无意义。**
+- **系统 6（战斗结算）必须保证**：设置战斗时长上限，或让 Boss 有递增伤害。否则高防配装可能在低 DPS 下永不落败（见 §Edge Cases）。
+- **系统 14（随从）必须保证**：随从的属性独立计算，不继承玩家的 `Σpct`。
+
+**本系统明确不做的事：**
+
+- 不生成装备、不决定词条池（→ 3）
+- 不合成 `StatBlock`（→ 8）
+- 不结算战斗、不判断胜负、不产生控制效果（→ 6、4）
+- 不存盘（→ 1 的 `equip` 片由 8 写）
+- 不读时钟、不用随机数
+
+**双向一致性待办：** 系统 6、8、15、17、18 的 GDD 落笔时，必须在各自的 Dependencies 里回指本系统，并复述上表的接口。若任何一方引入本系统之外的第六个原始属性，或改变 `incomingPEN`/`stun` 的归属，必须回到这里改 F1–F7 并重跑 F6 的互不塌缩证明。
+
+
+##### auto-explore-and-encounters
+
+**上游（2 个，都有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **2** counter-rng | **硬** | `allocEvent`、`nextUint32`、`weightedPick`；`RNG_DOMAIN.ENCOUNTER = 2` | ✅ 系统 2 第 191 / 508 行已列本系统 |
+| **4** floor-and-boss-definitions | **硬** | `rooms`、`corridorRoomPermille`、`encounterWeights`、`enemies[]`、`hazard`、`bossId` | ✅ 系统 4 第 480 行已列本系统 |
+
+**下游（4 个，全部未有 GDD）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **11** chest-system | **硬** | 层的房间/遭遇节奏 |
+| **16** run-progression-stall-and-band-gate | **硬** | `blocked` 信号 |
+| **18** offline-simulation | **硬** | `stepFloor` 可重放 |
+| **23/24** lantern-rendering / isometric-scene | **软** | `rooms.types`、`corridorRoomPermille` |
+
+**同时调用（非依赖）**：
+
+| 系统 | 接口 | 状态 |
+|---|---|---|
+| **6** combat-resolution | `resolveFloorCombat` | ✅ 已落笔 |
+| **14** companion-and-stances | `getActiveStance(hazard, stances)` | ⚠ **暂定**——14 未设计 |
+| **15** boss-build-check | `resolveBoss(build, bossDef)` | ⚠ **暂定**——15 未设计 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 2 的 `allocEvent` 必须给出唯一且递增的序号 | 遭遇序列不可重放，C-3 失效 |
+| 系统 4 的 `encounterWeights` 必须与 `enemies[]` 同长同序 | F3 的抽取越界 |
+| 系统 4 的 `rooms.count` 必须等于 `ROOM_COUNT`（20） | E4 拒绝加载 |
+| 系统 4 的 `hazard` 枚举必须是闭集 `{none, narrow, corrosion}` | R6 无法穷尽 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 18 必须重放 `stepFloor`，不得自己算遭遇 | 在线与离线分叉 |
+| 系统 16 必须持有连败计数，不得让本系统记 | 状态落在错误的系统里 |
+| 系统 14 必须接收 `narrow` 声明并返回姿态 | band 1 的 hazard 无法实现 |
+| 系统 11 必须从本系统的房间节奏推出宝箱时机 | 宝箱速率与层时长脱钩 |
+
+**本系统明确不做**：不生成敌人数值（→ 4）、不判战斗（→ 6）、不决定姿态（→ 14）、不判 Boss（→ 15）、不记连败（→ 16）、不算掉落（→ 9）、不渲染（→ 23/24）。
+
+
+##### bag-cap
+
+**本系统是 `bag` 片的唯一写者。** 系统 9 决定掉什么、11 决定箱里有什么、8 决定穿什么、25 提供 UI——但**写入 `items` / `capacity` / `filterPresets` 的只有本系统**。
+
+### 上游（4 个）
+
+| 系统 | 硬/软 | 本系统要什么 | 双向一致？ |
+|---|---|---|---|
+| **3** item-and-affix-model | **硬** | `Item` 形状 `{baseId, rarity, ilvl, affixSeed, spec?}`；`makeItem` 的构造契约 | ⚠ **需改它第 487 行**（去重不再归本系统，X1） |
+| **13** essence-and-dismantle | **硬** | `overflowYield(acc, n)`、`OVERFLOW_BATCH = 200`、`manualDismantleValue(provenance)` | ✅ 它第 199 / 394 行已列本系统 |
+| **1** state-envelope | **硬** | `bag` 片注册、片版本、`parse` 契约、往返守卫 | ⚠ **需升 v3**（X3） |
+| **20** save-persistence | **硬（未设计）** | `currentSessionId`（R5 / X2） | ❌ **未设计** |
+
+### 下游（6 个，全部无 GDD）
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **9** loot-and-auto-pickup | **硬** | 调 `admit`；得 `overflowed` 件数（其 AC33 已移入本系统） |
+| **11** chest-system | **硬** | 同上；开箱产物入包 |
+| **8** equipment-and-statblock | **硬** | 穿戴/替换的净额不变式；旧件回包 |
+| **18** offline-simulation | **硬** | C-3 链末位按序调 |
+| **21** return-summary-panel | **软** | 显示溢出件数 |
+| **25** vue-panels | **软** | 背包 UI、丢弃 |
+
+### 本系统要求上游做的（反向义务）
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 3 必须接受「不去重」，并撤回第 487 行的派活 | 实现者按系统 3 做去重，可拆解总值下降，与「什么都没丢」冲突 |
+| 系统 13 必须用**每次事件一次**的 `overflowYield` | 逐件调用产生 127 次片写入 |
+| 系统 1 必须接受 `bag` 片 v3 与 `migrate[2]` | v2 的数组被静默当成对象，索引拍平成键 |
+| 系统 20 必须提供 `currentSessionId` | 只能用 `savedAt` 近似 → 刷新页面 = 新会话 → Pillar 6 洞重开 |
+
+### 本系统要求下游做的
+
+| 义务 | 若未履行 |
+|---|---|
+| 9 / 11 必须把溢出**件数批量**交给 13，不逐件 | 双记，或 127 次片写入 |
+| 9 / 11 必须**不**自己写 `bag` 片 | 两个写者，容量记账错乱 |
+| 8 必须拒绝拆解**已穿戴**的装备（R4） | 同一件物品两处状态 |
+| 18 必须按 C-3 链序调本系统 | 复现性失效 |
+| 21 / 25 必须**不**自己累加或计价溢出 | 两个余额 |
+
+### 本系统明确不做
+
+不定掉落（→9）、不定箱内容（→11）、不造物品（→3）、不算 essence 价（→13）、**不淘汰**（R2）、**不去重**（R4）、不抽随机（R6）、不拥有会话概念（→20）。
+
+
+##### boss-build-check
+
+**上游（4 个，全部已有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **4** floor-and-boss-definitions | **硬** | 整个 `BossDef` 行；`axis` / `checks[]` 的词汇表 | ✅ 系统 4 第 481 行已列本系统为下游 |
+| **6** combat-resolution | **硬** | `dealt(T)` / `taken(T)` / `hitTaken` / `effArmor` 的模型 | ⚠ 系统 6 第 542 行**明确不列本系统**（两者并列，C-3 是执行顺序不是数据依赖）——见 X4 |
+| **8** equipment-and-statblock | **硬** | `submittedBuild.block` 的冻结语义 | ⚠ 系统 8 定义了 `submittedBuild`（第 23/105/107 行）但下游表**没有本系统**——见 X3 |
+| **14** companion-and-stances | **硬** | `build.stance`、`stanceModifiers()` 的四个乘子、`COMPANION_DAMAGE` / `COMPANION_PERIOD` | ✅ 系统 14 的 R4 / Dependencies 已列本系统为第三输入 |
+
+**下游（3 个，全部未有 GDD）**：
+
+| 系统 | 硬/软 | 读什么 | 若未按此实现 |
+|---|---|---|---|
+| **16** run-progression-stall-and-band-gate | **硬** | 只读 `outcome.passed` | 若 16 自己重算判定，在线与离线分叉 |
+| **17** failure-diagnosis | **硬** | `outcome.checks[]` 的 `actual` / `threshold` / `leg` | 若 17 重算而不是引用，诊断与判定会给出不同数字 |
+| **18** offline-simulation | **硬** | 在 C-3 链的第五位调用一次 | 若调两次，连败计数双记 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 4 的 `checks[]` 必须与 `axis` 一致 | 诊断屏点名一条不存在的轴（系统 4 R6 已校验，本系统再断言一次） |
+| 系统 8 的 `block` 必须已含加点 | R3 / F1 的校验拒绝，或双记 |
+| 系统 14 的 `stance` 必选、无空值 | E8 抛出 |
+| 系统 6 的 `dealt` / `taken` 与系统 6 一字不差 | 离线与在线分叉 |
+| 系统 4 的 `axis` 决定腿的集合 | E1 的 `hp = 0` 必须分流 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 16 只读 `passed`，不自己判 | 两份判定分叉 |
+| 系统 17 只用 `checks[]`，不重算 | 诊断与判定分叉 |
+| 系统 18 只调一次（C-3 链内） | 双记 |
+| 所有调用方把 `BuildError` 与 `passed: false` 分开处理 | 一次存档缺陷被记成一次战败（E7） |
+
+**本系统明确不做**：不记连败（→ 16）、不点名建议（→ 17）、不推进时钟（→ 18）、不掷随机（→ 2）、不定义墙的数值（→ 4）、不实现普通战斗（→ 6）、不组装 `StatBlock`（→ 8）、不定义姿态（→ 14）、不写存档（→ 1 / 20）。
+
+
+##### chest-system
+
+**上游（3 个，全部已有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **9** loot-and-auto-pickup | **硬** | `dropOne(rngState, lootBand, floor)`；`RARITY_WEIGHTS[lootBand]` | ✅ 系统 9 第 484 / 506 行已列本系统 |
+| **2** counter-rng | **硬** | `allocEvent`（累积时一箱一次）、`nextUint32(seed, CHEST, eventId, i)`、`weightedPick(h,w)`；`RNG_DOMAIN.CHEST = 3` | ✅ 系统 2 第 192 / 509 行已列本系统 |
+| **3** item-and-affix-model | **软**（经 9） | 无直接接口——本系统不感知物品形状 | ✅ 系统 3 第 176 / 493 行：本系统不感知形状 |
+
+**下游（3 个，全部未有 GDD）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **19** bag-cap | **硬** | 开箱产物入包；溢出走系统 19 的规则 |
+| **21** return-summary-panel | **硬** | 本次回归累积了几个箱 |
+| **25** vue-panels | **软** | 开箱界面、箱子数量 |
+
+**同时调用（非依赖）**：
+
+| 系统 | 接口 | 状态 |
+|---|---|---|
+| **16** run-progression | 提供「现在是第几层、什么 band」 | ✅ 字段已在信封 |
+| **18** offline-simulation | 在 C-3 第 4 位调 `stepChests(elapsedSeconds)` | ⚠ 18 未设计；顺序已固定 |
+| **10** auto-explore-and-encounters | 提供层与 band；本系统**不读**停滞状态 | ✅ 系统 10 已落笔 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 9 的 `dropOne` 必须是唯一掉落入口 | 宝箱与杀怪逻辑漂移 |
+| 系统 2 的 `allocEvent` 序号必须唯一且递增 | 开箱不可复现，C-3 失效 |
+| 系统 2 的 `nextUint32` 必须纯（不推进 `cursor`） | 开箱会让 `cursor` 变化，点击顺序影响结果 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 19 必须接住开箱产物并按溢出规则处理 | 箱子开了但东西丢了 |
+| 系统 18 必须在 C-3 的第 4 位调本系统 | 开箱序号错位，后续掉落全变 |
+| 系统 25 必须按队列顺序开或不强制顺序 | 若强制点击顺序，R8 的保证被界面破坏 |
+
+**本系统明确不做**：不滚内容（→ 9）、不造物品（→ 3）、不管背包上限（→ 19）、不定 essence 价（→ 13）、不做层的解剖（→ 10）、不判 Boss（→ 15）、不记推进与停滞（→ 16）。
+
+
+##### combat-resolution
+
+**上游（2 个，均有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **5** attributes-and-derived-stats | **硬** | `damage()`、`atkPeriodMs()`、`maxHp()`、`DR()`、`stunMs_eff()` 五个纯函数 | ✅ 系统 5 第 426 行已列本系统为下游 |
+| **4** floor-and-boss-definitions | **硬** | `EnemyRow = {enemyId, family, slot, armor, hp, damage, periodMs, incomingPEN, stunMsBase}` | ✅ 系统 4 第 477 行已列本系统为下游；❌ **索引第 50 行漏了——本次已修** |
+
+**下游（6 个）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **7** xp-and-levels | 硬 | `outcome`、`tMs` |
+| **14** companion-and-stances | 硬 | `companionHits`、随从伤害贡献；**14 反向决定 `companion` 参数块** |
+| **16** run-progression | 硬 | `outcome` 四值 |
+| **17** failure-diagnosis | 硬 | `outcome` + `damageDealt`/`damageTaken`（区分败因轴） |
+| **18** offline-simulation | 硬 | 整个 `resolveFloorCombat` |
+| **23/24** rendering | 软 | `events[]` 时间线 |
+
+**`15 boss-build-check` 不在下游表里。** 这是刻意的：两者**并列**。索引 C-3 的链把它们排成 `6 → … → 15`，但那是**执行顺序**，不是数据依赖。
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 理由 | 若未履行 |
+|---|---|---|
+| 系统 4：`EnemyRow.damage ≥ 1` | `max(1, …)` 让 0 变成每击 1 点（E11） | "不打人"的怪静默变成"每击 1 点" |
+| 系统 4：`stunMs_base < periodMs` | 否则 `effAtkPeriod = ∞`（E6） | 玩家永久被控，无法靠配装修正 |
+| 系统 4：`hp ≥ 1` | `hp ≤ 0` 让 `ttk = 0`，开场即赢（F5） | 该层无战斗 |
+| 系统 5：`POW/SPD/VIT/HP ≥ 1` | `VIT = 0` 让减伤为 0 | 可接受但非预期 |
+| 系统 14：`companion.PERIOD ≥ 200` | 否则随从 DPS 爆表 | 随从支配战斗 |
+
+**本系统向他们承诺的**：
+
+1. **纯函数**：同样输入永远同样输出，无时钟、无 RNG、无状态。
+2. **结论 + 证据**：不只给布尔，给 `damageDealt`/`damageTaken`/`events[]`。
+3. **四值 `outcome`**：系统 17 能区分"撑不住"与"清不掉"。
+4. **时间线可回放**：系统 23/24 无需重算战斗。
+
+**本系统明确不做的事**：
+
+- 不合成属性（→ 系统 5）
+- 不决定敌人数值（→ 系统 4）
+- 不实现随从姿态（→ 系统 14）
+- 不判定 Boss 墙（→ 系统 15）
+- 不推进楼层（→ 系统 16）
+- 不产生掉落（→ 系统 9）
+- 不读时钟、不用随机数、不碰 DOM
+
+
+##### companion-and-stances
+
+**上游（2 个）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **6** combat-resolution | **硬** | `companion: {DAMAGE, PERIOD}`、`hitTaken`、`enemy.periodMs`；本系统回传四个乘子 | ✅ 系统 6 第 178 / 536 行已列本系统，并注明「14 反向决定 companion 参数块」 |
+| **10** auto-explore-and-encounters | **软** | `narrow` 声明 | ⚠ 系统 10 的 `getActiveStance(hazard, stances)` 本系统**不需要** |
+
+**下游（3 个，全部未有 GDD）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **15** boss-build-check | **硬** | `submittedBuild.stance` |
+| **17** failure-diagnosis | **软** | 失败轴（`survival`/`ttk`/`heal`） |
+| **25** vue-panels | **软** | 姿态选择界面 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 6 必须接受四个乘子 | 姿态无法影响战斗 |
+| 系统 6 的 `companion.DAMAGE` 必须是 **10** | 强攻没有杠杆，护主重新主导（实测 18% → ≥99%） |
+| 系统 6 F4 的 `companionDpsMilli` 必须用乘子后的值 | 输出的姿态不改变 TTK |
+| 系统 10 的 `narrow` 声明必须改为「恒真」 | 两份 GDD 矛盾 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 15 必须把 `stance` 当第三输入 | 选了姿态但墙不读 |
+| 系统 25 必须明示「同一时刻只一个」 | 玩家以为能叠加 |
+| 系统 17 必须能说出「你选错了姿态」 | 诊断屏只能说「你输了」 |
+
+**本系统明确不做**：不实现战斗（→ 6）、不掷随机（→ 2）、不判墙（→ 15）、不画动作（→ 23/24）、不管加点（→ 12）、不管装备（→ 8）。
+
+
+##### counter-rng
+
+**上游：无。** 本系统零依赖。仓库实测（剔除注释后）：`src/game/rules.ts` 零 import，无 `Math.random`、无 `Date.now`、无 DOM 引用。
+
+**下游：6 个 MVP 系统**（全部为**硬依赖**——没有本系统它们无法可复现地产生随机数）。
+
+| 系统 | 方向 | 性质 | 接口 | 双向一致？ |
+|---|---|---|---|---|
+| **3** item-and-affix-model | 3 ← 2 | 硬（由 9 代持） | 系统 3 §Dependencies 第 481 行已写「`2 counter-rng` · 硬（由 9 代持）· 一个可复现的 uint32 整数源」 | ✅ 一致 |
+| **9** loot-and-auto-pickup | 9 ← 2 | 硬 | 索引第 53 行已列 | ✅ 一致 |
+| **10** auto-explore-and-encounters | 10 ← 2 | 硬 | 索引第 54 行已列 | ✅ 一致 |
+| **11** chest-system | 11 ← 2 | 硬 | 索引第 55 行已列 | ✅ 一致 |
+| **18** offline-simulation | 18 ← 2 | 硬 | 索引第 62 行已列 | ✅ 一致 |
+| **20** save-persistence | 20 ← 2 | 硬 | 索引第 64 行已列 | ✅ 一致 |
+
+**双向检查结果**：六个下游全部在索引的「Depends on」列中列出了本系统，无需修正。系统 3 与信封的 GDD 也各自在自己的 Dependencies 节列出了本系统（系统 3 第 481 行、信封第 114 行）。
+
+**软依赖（本系统依赖别人，但可降级运行）**：无。
+
+**本系统被依赖但**不拥有**的两个契约**：
+
+| 契约 | 拥有者 | 本系统如何使用它 | 若它变了 |
+|---|---|---|---|
+| 推进链 `6 → 8 → 10 → 11 → 15 → 16 → 9 → 19` | 系统 18（索引第 37 行） | 决定同一 tick 内事件序号的分配顺序（E1） | **所有既有存档的掉落全变**。这是唯一一处「改一行代码静默改掉全世界」 |
+| `rng` 片键与 `cursor` 字段名 | 系统 1 信封（`SLICE_KEYS`） | 本系统是它的唯一写者 | 片键改名走信封的声明式迁移；语义变更不能走迁移（E3） |
+
+**本系统反向施加给下游的约束**（下游必须遵守，本系统无法强制）：
+
+1. **系统 9/10/11** 必须通过 `allocEvent` 取序号，**不得**自己维护计数器或复用序号（E4）。
+2. **系统 18** 必须在分配的每个 tick 上推进 `cursor` 时不重排序（E1）。
+3. **系统 20** 必须在存档 `meta` 里记 `tickHz`，并在读档时比对（E2）。
+4. **系统 3** 必须用 `makeRng` 而非 `nextUint32` 做词条推导（R5）——`deriveAffixes` 需要的是**流**，不是点。
+
+
+##### debug-time-skip
+
+**上游（硬，2 个）**
+
+| 系统 | 依赖类型 | 本系统用的接口 | 状态 |
+|---|---|---|---|
+| **18** offline-simulation | **硬** | `simulate(state, elapsedSeconds, tuning) -> {state', outcome, diagnoses}`；`MAX_ABSENCE_SEC = 604800` | ✅ In Review |
+| **20** save-persistence | **硬** | `load()` / `save()`；`session` 片的 `lastSeenAt` / `currentSessionId`；`ABSENCE_THRESHOLD_SEC = 60`；`save()` 返回 `{ok:true}` 即已落盘（R14） | ✅ |
+
+**上游（软，只读，5 个）**
+
+| 系统 | 依赖类型 | 本系统读它什么 | 状态 |
+|---|---|---|---|
+| **2** counter-rng | **软** | `rng.cursor` / `rng.seed`（面板显示；2 的 598 行明写此需求归 22） | ✅ |
+| **4** floor-and-boss-definitions | **软** | `levelCap`、`bandIndex`、`FLOOR_COUNT = 15`、`EnemyRow.xpReward`（F2 的输入） | ✅ In Review |
+| **7** xp-and-levels | **软** | `level` / `xp` / `xpToNext`；F1 的累计表（`bandXpCost`） | ✅ |
+| **16** run-progression-stall-and-band-gate | **软** | `consecutiveBossLosses` / `checksThisAbsence` / `cleared` | ✅ In Review |
+| **17** failure-diagnosis | **软（经 18）** | `diagnoses[0]` 的完整 `Diagnosis`（21 只读标量） | ✅ In Review |
+
+**下游：无。** 本系统是全项目**唯一没有下游**的系统——没有任何系统依赖它，因为它不进生产路径的数据流。
+
+**本系统要求上游做的**：
+
+| 上游 | 义务 | 若不履行 |
+|---|---|---|
+| **18** | `simulate` 可被任意调用方调用，且纯（无时钟、无 `Math.random`） | 每次跳都与真实缺席不同，工具失效（R2） |
+| **18** | 返回 `diagnoses[]`（0–1 条完整 `Diagnosis`） | 面板只剩标量，败因不可读 |
+| **20** | `save()` 的 `{ok:true}` 语义是「已落盘」（R14） | 22 无法判断这次跳是否真的写进去 |
+| **20** | `session` 片字段可读，且调用方可构造新值 | 无法做 R4 的等价推进 |
+| **20** | `load()` 在启动前已调用一次 | 22 拿到的是未迁移的原始状态 |
+
+**本系统承诺给上游的**：
+
+| 上游 | 承诺 |
+|---|---|
+| **18** | 走同一个 `simulate`，**不复制推进循环**（R2） |
+| **20** | 只经 `save()` 落盘，**从不直接碰 `localStorage`**（R5） |
+| **20** | 一次 `skip` 至多推进一级 `currentSessionId`（R4），且不接进启动序列（E4） |
+| **21** | 不渲染玩家面板、不弹 21 的界面（R9） |
+| **所有** | 生产构建里只有 `?debug=1` 可达；`?cheat=1` 仅 DEV（R7/R8） |
+
+**已知的上游缺陷（本系统不能修，只能记录）**
+
+| ID | 缺陷 | 影响本系统？ |
+|---|---|---|
+| **18 的 X13** | 10 尚无 `advanceOneSecond` 逐秒原语 | **是** —— 18 的实现被阻塞，22 也就无法实现 |
+| **18 的 X14 / X15** | 11 无 `accumulateChests`、13 无 `applyOverflow` | **是（间接）** —— 18 跑不通，22 拿不到结果 |
+| **4 的 X3 / 7 的 OQ3** | `EnemyRow.xpReward` 未定价 | **是** —— F2 只能用 40/122/157/221 四档假设计算，无法定论 |
+| **20 的 Dependencies** | 尚未列本系统为下游 | **否** —— 只是双向性缺口，回填见 X2 |
+
+
+##### equipment-and-statblock
+
+**上游（2 个，都有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **3** item-and-affix-model | **硬** | `deriveAffixes(baseId, rarity, ilvl, affixSeed, spec?) -> {POW?,SPD?,RES?,VIT?,HP?,PEN?}`；`Item` 四必填 + 可选 `spec` | ✅ 系统 3 已列本系统并复述义务 |
+| **5** attributes-and-derived-stats | **硬** | `base` 五属性表（**不直接读**，经 F5 合成） | ⚠️ **措辞冲突，见 X1** |
+
+**下游（5 个，全部未有 GDD）**：
+
+| 系统 | 硬/软 | 它读什么 | 本系统承诺 |
+|---|---|---|---|
+| **5** | **硬** | `Σflat`、`Σpct` | `StatBlock` |
+| **15** boss-build-check | **硬** | `submittedBuild.block` | 冻结的答案 |
+| **17** failure-diagnosis | **硬** | `submittedBuild` + `currentBuild` | 两者可对比 |
+| **18** offline-simulation | **硬** | `compose` 纯函数 | 可重放 |
+| **25** vue-panels | 软 | `equipped` + `StatBlock` | 展示数据 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 3 的 `deriveAffixes` 必须是纯函数、无缓存 | 合成结果不可复现，存档往返后玩家看到不同装备 |
+| 系统 3 的 `PEN` 必须是千分比整数，非浮点 | 累加破坏 C-3 的逐位一致 |
+| 系统 3 不做负词条 | `flat[attr] ≥ 0` 不成立，系统 5 的 F5 可能算出非法值 |
+| 系统 5 的 F5 接受 `Σflat` 与 `Σpct` 作为输入 | 本系统的输出无处可去 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 13/19 拆解前必须要求卸下（E2） | `equipped` 指向已不存在的物品 |
+| 系统 15 在 `submittedBuild === null` 时必须拒绝检验（E3） | 一次没发生的提交被记成失败，污染 Pillar 5 的 5/5 断言 |
+| 系统 15 必须读 `submittedBuild` 而非 `compose(equipped)` | Boss 检验的是当前配装，Pillar 5 的钩子失效 |
+| 系统 17 必须能读到两份快照 | 无法指出「你改了什么」 |
+
+**本系统向他们承诺的**：
+
+1. `compose` 是纯函数，同一 `equipped` 永远同一 `StatBlock`
+2. `flat[attr] ≥ 0` 恒成立
+3. `0 ≤ PEN_permille ≤ 900` 恒成立
+4. `submittedBuild` 一旦冻结，只有再次 `submit()` 才会改
+5. `equipped` 三个部位互不相同
+
+**本系统明确不做**：不生成装备（→ 3）、不算最终属性（→ 5）、不算派生战斗值（→ 5）、不掉落（→ 9）、不管背包（→ 19）、不管加点（→ 12）、不管姿态（→ 14）、不判 Boss（→ 15）。
+
+**两处待落地的措辞改动**：
+
+**X1 — 系统 5 有三处说「8 出五个整数」，实际是「8 出 `Σflat`，5 调 F5 合成」。**
+
+| 位置 | 现文 |
+|---|---|
+| 系统 5 下游表 | 「8 必须产出本系统能吃的五个整数……8 **不得**输出派生值」 |
+| 系统 5 第 111 行 | 「系统 8 负责把装备合成这五个整数」 |
+| 系统 5 第 420 行 | 「系统 8 负责把装备合成五个整数，那是一个调用方」 |
+
+三处说的是同一件事，但「合成五个整数」让读者以为系统 8 该调 F5。**正确表述是**：系统 8 产出 `Σflat`（五属性各一个整数）与 `PEN_permille`；系统 5 的 F5 把 `base + Σflat` 合成为最终属性。
+
+> **为什么不用另一种分工。** 若让系统 8 调 F5 并交出最终五整数，系统 5 就成了「被调用方」，与它「零上游、可在 Stage A 独立调用 100 次」的自述矛盾（其第 420 行）。F5 留在系统 5，系统 8 只出加法累加值。
+
+**X2 — 信封 C-4 说 `submittedBuild` 由「8 装配、12 加点、14 姿态共同决定」，实际本系统只存装备部分。**
+
+信封 C-4 的 `equip` 片：`equipped`、`submittedBuild`（「8 装配、12 加点、14 姿态共同决定的提交快照」），拥有者「8 equipment-and-statblock」。
+
+**正确表述**：`submittedBuild.block` 是**装备那部分**（一个 `StatBlock`），由系统 8 拥有并冻结。加点在 `levels` 片（系统 7 拥有）；姿态归系统 14 自己的片。三者在系统 15 检验 Boss 时**组装**，不在本片内合成。
+
+> **若按信封的字面理解**，系统 8 就要在 `equip` 片里存加点和姿态——那会让 `equip` 片横跨三个系统，且 `parse` 无法校验跨片一致性。**这直接违反本系统 C-4 的所有权原则**（一个片只有一个 `make`/`parse` 作者）。
+
+
+##### essence-and-dismantle
+
+**上游（2 个，全部已有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **3** item-and-affix-model | **硬** | `overflowYield`、`manualDismantleValue`；`spec` 定义；`makeItem` | ✅ 系统 3 第 177 / 410 / 504 行已列本系统并裁决唯一写者 |
+| **9** loot-and-auto-pickup | **硬** | 掉落产出的件数 | ✅ 系统 9 已列 |
+
+**下游（4 个，全部未有 GDD）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **19** bag-cap | **硬** | 溢出事件；`pickedAt` 决定 `provenance` |
+| **21** return-summary-panel | **硬** | `essence.value` |
+| **25** vue-panels | **软** | 拆解/升档/定向界面 |
+| **8** equipment-and-statblock | **软** | 改动后的物品进 `submittedBuild` |
+
+**同时调用（非依赖）**：
+
+| 系统 | 接口 | 状态 |
+|---|---|---|
+| **18** offline-simulation | C-3 链里结算溢出 | ⚠ 18 未设计 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 3 的 `overflowYield` 必须纯、只返回增量与余数 | 双记 |
+| 系统 3 的 `spec` 必须不进入哈希 | 指定会改变整件装备身份 |
+| 系统 9 必须不自己写 `essence` | 两个写者，余额错乱 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 19 必须传对 `n` 与 `provenance` | 跨回归物品按 1.0 拆，Pillar 6 的洞重开 |
+| 系统 18 必须只调一次 | 双记 |
+| 系统 21 必须显示 `value` 而非自己累加 | 两个余额 |
+| 系统 25 必须明示「升档不升破甲」 | 玩家付费后落空 |
+
+**本系统明确不做**：不数等级（→ 7）、不合属性（→ 5）、不派生形状（→ 3）、不掉落（→ 9）、不管背包上限（→ 19）、不组装配装（→ 8）。
+
+
+##### failure-diagnosis
+
+### 上游
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **15** boss-build-check | **硬** | `BossOutcome.checks[]`（`leg/passed/actual/threshold/unit`）、`BossDef` | ✅ 系统 15 第 605 行已列本系统为下游 |
+| **6** combat-resolution | **硬** | `CombatOutcome.outcome`（区分败因）；`CombatInput`（归因用） | ⚠ 系统 6 第 536 行只承诺 `outcome` + 两个累计量。记为 **X2** |
+| **8** equipment-and-statblock | **硬** | `SubmittedBuild.block`（已含加点）；可选 `currentBuild` | ✅ 系统 8 第 187/402 行已列本系统为下游 |
+| **5** attributes-and-derived-stats | 借用（非数据依赖） | F1 / F3 / F4 纯函数 | ✅ 公开纯函数 |
+| **14** companion-and-stances | 借用（经 15 的 `SubmittedBuild.stance`） | `stanceModifiers()` 四个乘子 | ⚠ 系统 14 的 `enemyPenReduction` 系统 15 未消费。记为 **X1** |
+
+### 下游
+
+| 系统 | 硬/软 | 它读什么 | 本系统的反向义务 |
+|---|---|---|---|
+| **18** offline-simulation | **硬** | 无屏调用 `diagnose()` | `Diagnosis` 必须可序列化、无 DOM 依赖 |
+| **21** return-summary-panel | **硬** | 仅 `axes` / `axis` / `gap` / `unit`（F4） | 标量形状稳定，带单位 |
+| **25** vue-panels | **硬** | 整张 `Diagnosis` | 腿数组有序，注脚含 `detail` 载荷 |
+| **30** audio-state-cues | **软** | 「状态 4 已进入」这一布尔 | 不提供逐腿音频触发 |
+
+### 本系统施加给上游的义务
+
+| 义务 | 若未履行 |
+|---|---|
+| 15：`checks[].unit` 存在且正确 | 本系统无法转出单位 |
+| 15：所有腿全量、不短路 | R6 失效 |
+| 15：`BuildError` 抛出、不伪装成 `passed:false` | 一次存档缺陷会被诊断成一次失败 |
+| 6：`CombatOutcome` 的累计量与时间线一致 | `ttk` 归因建立在错的量上，R10 会抛 |
+| 8：`block` 已含加点 | R10 抛 `DiagnosisMismatch`（**这是它该做的**） |
+| 14：`stanceModifiers` 单一实现 | 两处实现 → 两套归因 → 诊断与判定分叉 |
+
+### 本系统明确不做
+
+不判胜负（→ 15/6）、不组装属性（→ 5/8/12）、不改墙的数值（→ 4）、不记连败（→ 16）、不推进（→ 18）、不推荐装备或姿态（→ anti-pillar）、不渲染（→ 25/30）、不持跨次历史（R11a；允许 R11b 的只读差异）。
+
+
+##### floor-and-boss-definitions
+
+**上游：无。** 本系统是索引里五个零依赖系统之一（其余四个：1 状态信封、2 计数器 RNG、3 物品词条、5 属性）。它的全部输入是概念文档的范围决定（15 层、3 个 band、3 面墙）与 art bible 的剪影规则；它不从任何系统读数据。
+
+> **零上游是结构性的，不是偷懒。** 楼层与 Boss 定义若依赖任何系统（例如"依赖系统 5 才能算出敌人数值"），它就不再是目录而是一个计算——而计算会有运行时误差、会需要随机源、会需要版本迁移。**保持它是一张常量表，是让 Pillar 5 的墙能被静态审查的前提**：任何人可以打开数据文件，用一支笔验证"这面墙是不是真的考这个轴"，而不需要跑起来。
+
+**下游（本系统 → 他们）：**
+
+| 系统 | 关系的硬/软 | 数据接口 | 状态 |
+|---|---|---|---|
+| **6 combat-resolution** | **硬** — 没有敌人数值就没有战斗 | 入：`EnemyRow` 的 `armor/hp/damage/periodMs/incomingPEN/stunMsBase`。**本系统要求 6 接受整行，但 6 的 GDD 已落笔（2026-12-02），反向义务见下** | `design/gdd/combat-resolution.md` |
+| **7 xp-and-levels** | **硬** — 等级上限在此 | 入：`levelCap`、`EnemyRow.xpReward`（**新增字段**）；**7 必须在本系统给的 `levelCap` 处停止加等级** | `design/gdd/xp-and-levels.md` |
+| **9 loot-and-auto-pickup** | **硬** — 掉落按 band 封顶，这是 Pillar 6 的第二条落地 | 入：`lootBand`（指向系统 3 词条池的索引）、`lootTable.dropMultiplier`；**9 是 `lootBand` 的唯一读者**，少了它 R10 就是一个没人用的字段 | 未落笔 |
+| **10 auto-explore-and-encounters** | **硬** — 没有楼层就没有遭遇 | 入：`monsterFamilies`、`encounterWeights`、`hazard`、`rooms`；**危险规则的实现归 10** | 未落笔 |
+| **15 boss-build-check** | **硬** — 墙的数据就是检验的输入 | 入：整个 `BossDef` 行（含 `axis`/`checks`/`healPerSec`） | 未落笔 |
+| **16 run-progression-stall-and-band-gate** | **硬** — band 门禁与停滞探测 | 入：`bandIndex`、`BOSS_FLOORS`（= 带 `bossId` 的楼层）、`FLOOR_COUNT`（= 楼层表行数）；**不读 `levelCap`**；**16 按同一 Boss 连败探测停滞，不按层数** | 未落笔 |
+| **23 lantern-rendering**（Stage B） | 软 — 光池布局 | 入：`poolLayout`（抽象描述，由 24 投影） | 未落笔 |
+| **24 isometric-scene**（Stage B） | 软 — 场景布局 | 入：`rooms`、`poolLayout` | 未落笔 |
+
+**反向义务（本系统要求下游做的）：**
+
+- **系统 6 必须保证**：敌人数值只从本系统的 `EnemyRow` 读，不在战斗代码里写死任何怪物常数。
+- **本系统反向欠系统 6 三条校验**（2026-12-02 由 `combat-resolution` 的 F3/E6/E11 提出，**尚未加进 R3 的加载期校验**）：
+  1. **`EnemyRow.damage ≥ 1`。** 系统 5 F3 的 `hitTaken = max(1, …)` 让 `damage = 0` 仍每击造成 1 点，而 0 的自然语义是「这怪不打人」。不加校验则静默变强。
+  2. **`stunMs_base < periodMs`。** 否则系统 6 的有效攻击间隔为 `∞`（永久被控），玩家无法靠任何配装修正——`stunMs_eff ≤ stunMs_base` 且减控有 80% 地板。
+  3. **普通怪 `hp ≥ 1`。** `hp ≤ 0` 让系统 6 的 `ttk = 0`，该层开场即赢。（Boss 5 的 `hp = 0` 是 `endurance` 轴的哨兵，**不在此列**——它走系统 15 而非系统 6。）
+- **系统 7 必须定义 `levelCap` 撞顶后 XP 的去向**——本系统只提供上限，不提供"撞顶后怎么办"。**若 7 不回答，玩家会看到经验条涨而等级不动。**
+- **系统 10 必须保证**：`hazard` 的规则实现在 10 内且只有一份，离线（18）与在线循环调用同一个函数；`CORROSION_ONSET_SEC` 与「减半」系数从本系统 F6 读，不另定义。**本系统只声明哪层带哪条危害。**
+- **系统 10 还必须保证**：一层的 2–3 个 `EnemyRow` 是**遭遇种类**，一次遭遇只排一套阵容。**同屏最多一个敌人**（art bible §6.3.1 的 ≤3 角色体块 = 主角 + 随从 + 最近的那只），把一层的三个一次性摆上屏会同时违反 §6.3.1 与 `slot` 的语义。
+- **系统 15 必须保证**：`checks[]` 与 `axis` 一致（本系统在加载期校验数据，但"计算真的照 checks 走"是 15 的义务）。
+- **系统 16 必须保证**：`FLOOR_COUNT` 与 `BOSS_FLOORS` 从本系统楼层表派生，不写死 15 或 `[5,10,15]`；它不读 `levelCap`、也不执行任何 `levelCap` 判定（那完全归系统 7）。
+
+**本系统明确不做的事：**
+- 不生成敌人、不调度遭遇（→ 10）
+- 不结算战斗（→ 6）
+- 不持有连败计数或当前楼层（→ 16 / 20）
+- 不决定掉落概率（→ 9）
+- 不定义词条池内容（→ 3）
+- 不存盘（本系统只读，没有切片）
+
+**双向一致性待办（本系统七个下游全部未落笔，因此以下每一条都是欠账，不是已完成项）：**
+- 6、7、10、15、16 落笔时必须在各自的 Dependencies 里回指本系统，并复述上表的接口。
+- **若任何一方引入本系统之外的敌人字段**（例如 6 想要一个 `critChance`），必须回到这里改 `EnemyRow`，而不是在战斗代码里加。
+- **系统 3 与系统 5 的欠账方向相反**：本系统已回填它们要的 `enemyArmor` 分布（F1）、`incomingPEN` 典型值（F2）、控制敌人分布（F3）——**见下节 Cross-References，那三条是"已交付"，不在待办里。**
+
+
+##### item-and-affix-model
+
+**上游：**
+
+| 系统 | 硬/软 | 本系统要什么 |
+|---|---|---|
+| **5 attributes-and-derived-stats** | **硬** | 五个属性的名字与语义（POW/SPD/RES/VIT/HP）、破甲的位置（F1 的 `PEN`）、破甲上限 0.90、以及 `enemyArmor` 的安全上限（决定 `PEN_RATE` 的校准） |
+| **2 counter-rng** | 硬（由 9 代持） | 一个可复现的 uint32 整数源，用于 `affixSeed`。本系统自己不调 RNG |
+
+> **上游只有两个，且都已被设计。** 系统 5 已完成 GDD；系统 2 是纯技术系统（`rngCursor` 在信封里），本系统不需要它的 GDD 细节，只需要"`affixSeed` 从计数器 RNG 取一个 uint32"这条约定。
+>
+> **索引待补：** `systems-index.md` 系统 3 的 Depends On 列当前只列了 `attributes-and-derived-stats`，**漏了 counter-rng（2）**。本 GDD 依赖它是硬的（seed 来源），需回填索引。
+
+**下游（8 个，索引里最多的）：**
+
+| 系统 | 它读本系统的什么 | 本系统对它的义务 |
+|---|---|---|
+| **8 equipment-and-statblock** | `deriveAffixes(...)` | 纯函数，无缓存 |
+| **9 loot-and-auto-pickup** | `makeItem(baseId, rarity, ilvl, seed)` | 不替 9 做掉落概率 |
+| **11 chest-system** | 间接（经 9） | 无——11 不感知形状 |
+| **13 essence-and-dismantle** | `manualDismantleValue(provenance)` / `overflowYield(acc, n)` | 扁平 + 按出处计价（R8/F5），不相乘稀有度 |
+| **19 bag-cap** | 物品形状 | 形状必须紧凑（约 74 码元/件；带 `spec` 约 108 码元） |
+| **27 durability**（Alpha） | `baseId` 指向的装备表行 | 表行必须能容纳耐久字段 |
+| **28 crafting**（Alpha） | `deriveAffixes` 的确定性 | 必须能"重掷"（换 seed）而不改形状规则 |
+| **29 ilvl**（Alpha） | `ilvl` 字段 | **MVP 只进 hash 扰动形状，不改强度**；Alpha 才必须真的参与派生（F6） |
+
+**本系统明确不做的事：**
+- 不决定掉落概率（→ 9）
+- 不算属性值（→ 5）
+- 不管背包容量（→ 19）
+- 不管 essence 定价（→ 13 覆盖 F5 的数值，本系统只冻结"扁平 + 按来源"的形状）
+- 不存盘（→ 1 的 `bag` 片由 19 写，形状由本系统定）
+
+**双向一致性待办：**
+- 系统 8、9、13、19 落笔时必须回指本系统，并复述 `deriveAffixes`、`makeItem`、`manualDismantleValue`/`overflowYield` 的签名。
+- **系统 4 必须回填 `enemyArmor` 的实际 band 分布**——F3 的 `PEN_RATE=0.08` 是按"band 2–3 护甲落在 12–20"校准的（纯换交叉点 `A*=1/PEN_RATE=12.5`；AC14/15 那对 SPD 相等、实测打平在护甲 12，与身份一致）。若系统 4 定出别的分布，`PEN_RATE` 必须重算；护甲上限以系统 5 安全表为准（band 1 约 20），真死区在护甲 ≥ 260，远不可达。**这是完整 DPS×EHP 证明的前置——在系统 4/15 落笔前，本系统的最优解论证只是机制方向，不是最终校准。**
+- **系统 5 的 OQ4 由本系统回答**：系统 5 的 OQ4 原文是"破甲词条的出现频率 / 典型 PEN 值"（不是"能否出"）。本系统已定：`PEN` 只在史诗以上出现（R4/R6），且只在武器槽。可提供的典型值：史诗 ≤ 48%（6 点）、传奇 ≤ 90%（12 点封顶）；纯换交叉点见 F3。
+  > **修订（2026-11-30）：** 旧文把系统 5 的 OQ4 误述为"band 1 能出破甲吗"，并据此说"band 1 护甲安全上限 3"——**两处都错**。系统 5 的 OQ4 原文是"破甲词条的出现频率/典型 PEN 值"；band 1 的护甲安全上限按系统 5 的 Tuning Knobs 是**约 20**（属性池 41，49%），不是 3。
+- **VIT 支配是系统 5 的缺陷（2026-11-30 联合发现，D2）。** 系统 5 的 `EHP = 10·HP·(VIT+50)/50` 使 VIT 被 HP 严格支配（基础值处 +1 HP = +12 EHP、+1 VIT = +2，6:1），护甲槽分给 VIT 的点是"税"。目标：VIT 的边际 EHP 进入 HP 的 2 倍以内。**在系统 5 修复前，本系统不宣称护甲槽"形状选择已被证明"。**
+- **索引待办已解决（2026-11-30 核对）：** `systems-index.md` 系统 3 的 Depends On 列**已包含** `counter-rng`，本条旧待办已过时，删除。
+
+
+##### loot-and-auto-pickup
+
+**上游（3 个，都有 GDD）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **2** counter-rng | **硬** | `allocEvent`（返回 `{eventId, nextCursor}`）、`nextUint32(ctx)`、`weightedPick(h, w)`；`RNG_DOMAIN.LOOT = 1` | ✅ 系统 2 第 101 / 190 / 526 / 546 行已列本系统 |
+| **3** item-and-affix-model | **硬** | `makeItem`、`deriveAffixes`、`slot(baseId)`、`RARITY_RANK`、`BASE_TABLE` | ⚠ **部分** — 系统 3 已列本系统，但 `BASE_TABLE` 与它内部的 `TABLE` 均未定义（X11） |
+| **4** floor-and-boss-definitions | **硬** | `lootBand`、`floorIndex`、`FLOOR_COUNT`/`BOSS_FLOORS` | ⚠ **部分** — 中文稿下游表仍写已被取代的 `lootTable.dropMultiplier`；英文稿下游表**缺本系统行**（X9） |
+| **15** boss-build-check | **软** | Boss 的墙构造（`resolveBoss` 的阈值） | ✅ 本系统不直接调用，但 Player Fantasy 的「打 Boss 10 需要什么形状」来自 15/17 的诊断 |
+| **17** failure-diagnosis | **软** | 「净输出 > 0」这类数字的呈现（`boss-build-check.md:183`） | ⚠ Player Fantasy 依赖它向玩家呈现阈值；v2 依赖表缺这两行 |
+
+**下游（4 个）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **11** chest-system | **硬** | 本系统的 `dropOne`（触发不同：宝箱 vs 结算） |
+| **13** essence-and-dismantle | **硬** | 调用方交来的 `filteredOut` 件数 → essence |
+| **18** offline-simulation | **硬** | `onCombatResult` 可重放 |
+| **19** bag-cap | **硬** | 通过的物品进 `bag.items[]`；`filter` 存在该片（v3） |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 2 的 `allocEvent` 必须给出**唯一、递增、相邻差 1** 的序号 | F3 第二次取序号不属于本场，第二件掉落错位 |
+| 系统 2 的 `nextUint32(ctx)` 必须**纯**、不推进 | 同 seed 不同结果，C-3 失效 |
+| 系统 2 的 `allocEvent` 在 `cursor = 0xFFFFFFFF` 抛 `rng-cursor-exhausted` | F3 第二次取号越界时应有具名拒绝，而不是静默回绕（v3 依赖此行为） |
+| 系统 3 的 `BASE_TABLE[band][slot]` 必须**每个 band 每个部位都非空** | F2 无法产出该 band 该部位的装备（X11） |
+| 系统 3 的 `deriveAffixes` 必须是纯函数，且对未知 `baseId` 返回 `null` | F4 的过滤判定不可复现 |
+| 系统 4 的 `lootBand ∈ {0,1,2}` | F1 的权重表越界 |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 19 的 `bag` 片必须升到 `version: 3`，改为**普通对象**（含 `items/capacity/filterPresets`）并容纳三份预设 | 过滤器无处持久化（X6） |
+| 系统 13 必须接收调用方交来的 `filteredOut`，不得自己统计 | 过滤掉的物品失去出口（R8） |
+| 系统 18 必须重放 `onCombatResult(seed, …)`，不得自己算掉落，且**不设每批上限** | 在线与离线分叉 |
+| 系统 11 必须复用 `dropOne`，**每件一个 `allocEvent`** | 宝箱与结算两套掉落逻辑会漂移 |
+| 系统 11 的宝箱产出必须也过 `passesFilter`（用当前 band 的预设） | 宝箱会绕过过滤，把普通装塞进 `rare+` 背包 |
+
+**本系统向他们承诺的**：
+
+1. 一个物品恰好消费 **1 个** `allocEvent` 序号，只读 `index 0/1/2`
+2. 一场结算消费 **1 或 2 个**序号，由首事件的 `index = 3` 决定，第二件由**第二次 `allocEvent`** 给出
+3. `affixSeed` 恒在 `[0, 2³²−1]`
+4. 过滤只读单件自身，**绝不**比较（R6）；按 band 三份预设（R5）
+5. `passesFilter` 与 `dropOne` 都是纯函数；`onCombatResult` 以 `(seed,…)` 为纯函数
+6. 未通过的掉落**不消失**，其件数出现在返回的 `filteredOut` 里（R8）
+
+**本系统明确不做**：不做词条逻辑（→ 3）、不决定穿什么（→ 8）、不管背包容量与溢出（→ 19）、不管拆解定价（→ 13）、不管宝箱触发（→ 11）、不判战斗（→ 6）。
+
+**X2 — 已修复（2026-12-03）。** 系统 4 的下游表原来缺本系统——它定义了 `lootBand`，却没人说谁读它。中文稿已补该行；**英文稿仍缺**（X9）。
+
+
+##### offline-simulation
+
+**本系统有 13 个上游依赖，是全部 22 个系统里最多的一个。** 这个数字本身就是它的风险：它正确，当且仅当 13 个上游都正确。C-3 之所以写死调用顺序，正是为了让这 13 个依赖有一个可验证的组合方式。
+
+### 上游（硬，13 个 —— 全部已有 GDD）
+
+| 系统 | 依赖类型 | 本系统用的接口 | 状态 |
+|---|---|---|---|
+| **2** counter-rng | **硬** | `allocEvent` / `hash32`（经 9/10/11 间接） | ✅ |
+| **4** floor-and-boss-definitions | **硬** | `FLOOR_COUNT = 15`、`levelCap`、`EnemyRow` 数值（含 `xpReward`） | ✅ |
+| **6** combat-resolution | **硬** | `resolveFloorCombat`（经 10）、`TIMEOUT_SEC`（**注入**，安全范围 20–120）、四值 `outcome` | ✅ |
+| **7** xp-and-levels | **硬** | `grantXP(level, xp, unspentPoints, levelCap, gain)`；**仅 `win`/`retreat`**；**对 `gain ≥ 0` 可批**（F2） | ✅ |
+| **8** equipment-and-statblock | **硬** | `submittedBuild`（只读）、`null` 语义 | ✅ |
+| **9** loot-and-auto-pickup | **硬** | `onCombatResult(...)`、`dropCount -> 1|2`；**不可批** | ✅ |
+| **10** auto-explore-and-encounters | **硬** | **`advanceOneSecond(floorInput)`（新增逐秒原语，X13）**、`ROOM_COUNT`/`ROOM_S`/`ENCOUNTER_COUNT` | ✅（原语 ❌ 未落） |
+| **11** chest-system | **硬** | `scheduledChests(elapsedSec, alreadyHeld)` + **`accumulateChests(chests, cursor, dueCount)`（新增唯一写者，X14）**、`CHEST_INTERVAL_S = 2160`；**不调 `openChest`**（R9，归 21） | ✅（写者 ❌ 未落） |
+| **13** essence-and-dismantle | **硬** | **`applyOverflow(essence, n, provenance) -> essence'`（新增唯一写者，X15）**；两条通道（溢出 + `filteredOut`） | ✅（写者 ❌ 未落） |
+| **15** boss-build-check | **硬** | `resolveBoss(build, bossDef)`（两参、无 rng；**经 10 调用**） | ✅ |
+| **16** run-progression-stall-and-band-gate | **硬** | `resetAbsence` / `canWalk` / `walkStep` / `recordOfflineCheck` / `stopReason` / **`lastFailureAxes`（新增，见 X9；2026-12-12 改为 `DiagnosisScalar`）** | ✅（`lastFailureAxes` ❌ 未落） |
+| **17** failure-diagnosis | **硬** | `diagnose(input)`；**入参 `BossDiagnosisInput` 由 10 带回**（X17）；**一次缺席至多一次**（R11） | ✅ |
+| **19** bag-cap | **硬** | `admit(bag, item) -> {admitted, overflowed}`、`capacity = 60`、**缺席物品盖 `carriedOver` 戳** | ✅（戳的缺席语义 ❌ 未落，见 X10） |
+
+### 下游（3 个 —— 全部未设计/待复核）
+
+| 系统 | 依赖类型 | 它读本系统的什么 | 反向义务（本系统已承诺） |
+|---|---|---|---|
+| **21** return-summary-panel | **硬** | 整个 `AbsenceOutcome`（R7）；「离线关闭」时读 `null` 而非 outcome（E16） | 六值 `stopReason` 各配一句话（F3）；`roomsDone` 如实报（E6） |
+| **22** debug-time-skip | **软** | `simulate()` 的 `diagnoses[]`（0–1 条完整 `Diagnosis`） | 时间跳过走**同一个** `simulate`，不另写一份 |
+| **32** fastify-backend | **软** | 服务端重算缺席（概念 393） | 纯函数、无平台依赖 → 可在 Node 里跑（R10） |
+
+### 本系统要求上游履行的义务（缺一即错）
+
+| 上游 | 义务 | 若不履行 |
+|---|---|---|
+| **16** | `resetAbsence(progression) -> progression'` 存在；`elapsedSeconds = 0` 时**不被调**；`recordOfflineCheck` 逐次调用（计数器可批、`floor`/`cleared` 不可批） | 第二次缺席立即 `check-budget`（16 的 AC31 / E1） |
+| **16** | `canWalk` 对 `floor > 15` 返 `false`；18 在入口**抛 `RangeError('save-floor-out-of-range')`**（E10） | 损坏档漏进六值 union（AC33） |
+| **16** | 新增 `progression.lastFailureAxes: DiagnosisScalar \| null`，`passed=false` 写入、`true` 清空（X9） | 第 6 晚零判败时 `failedAxes` 为空、或报不出缺口 |
+| **10** | 新增 **`advanceOneSecond(floorInput)`** 逐秒原语；**在 Boss 层内部调 15，并把 `BossDiagnosisInput`（含 `BossOutcome`）与 `encounters[i].xpReward` 带回** | 逐秒循环不可组合；18 组不出诊断入参、`grantXP` 无 `gain`（X13/X17） |
+| **9** | `allocEvent` 在内部推进 `cursor`，调用方不手写 `cursor + n` | 两条随机流，C-3 崩 |
+| **9** | 对 `permastunned` 不产出掉落；`filteredOut` 如实返回给调用方 | 本系统无法补发；`filteredOut` 通道丢失（E5 / F5） |
+| **11** | `eventId` 在**累积时**分配，不在开箱时；**`accumulateChests` 是唯一写者，只对增量写入、按时间序交错**（X14） | 开箱顺序影响产出（R9）；每秒重复累加（R2a） |
+| **11** | **`Chest` 记 `createdAtSession`**，缺席产生的箱子按 `carriedOver` 计价（X19） | 清关后 30 箱白送约 45 essence/18.5 h（Pillar 6） |
+| **11** | **Boss 箱 `pending` 需支持多面 Boss 通过的累积**（队列而非单槽） | 两次 Boss 通过会覆盖第一面（X11） |
+| **2** | `allocEvent` 在 `0xFFFFFFFF` 具名拒绝且不推进 | 回绕 → 世界随机流重置（E8） |
+| **8** | `submittedBuild = null` 时 15 不被调用 | 新档被记假败（E4） |
+| **15** | `resolveBoss` 恰好两参、不读 rng | 墙与随机挂钩，Pillar 5 不可测 |
+| **7** | `grantXP` 对 `gain ≥ 0` 无条件可批（F2 修正）；**18 只在 `win`/`retreat` 时调** | 批量与逐次不同等级；`timeout` 也发 XP 会开出刷层农场 |
+| **13** | 新增 **`applyOverflow(essence, n, provenance)`** 唯一写者（X15） | 18 被迫写它不被允许写的 `essence.` |
+| **19** | `admit` 对缺席进包物品盖 `carriedOver` 戳（见 X10） | 一次 8 h 缺席白送约 60 essence（Pillar 6 洞） |
+| **6** | `TIMEOUT_SEC` **注入**且 `permastunned` 也是 `timeoutMs` | F4 公式取错上界；F1 下界改动（E5） |
+
+### 本系统承诺给上游的（反向义务）
+
+| 系统 | 本系统承诺 |
+|---|---|
+| **9 / 11 / 13** | 只按 C-3 顺序调它们，不重排、不批量、不跳过 |
+| **16** | 缺席开始调一次 `resetAbsence`；`elapsedSeconds = 0` 时不调（E1） |
+| **17** | 一次缺席至多一次判败 → 至多调一次 `diagnose`，与在线计数一致（R11） |
+| **8** | 只读 `submittedBuild`，从不写 |
+| **所有** | 不写任何存档字段（R1）；纯函数（R10）；**不逐 tick 克隆 `GameState`** |
+
+### 已知的上游缺陷（本系统不能修，只能记录）
+
+| ID | 缺陷 | 影响本系统吗 |
+|---|---|---|
+| 系统 8 的 **X2** | 信封 C-4 说 `submittedBuild` 由 8/12/14 共同决定，实际 8 只存装备部分 | 不影响——Boss 组装归 10，18 只消费结果 |
+| 系统 16 的第 45 行 | `N = 3` 在 MVP 的 15 层里永不生效（OQ1） | 影响——E12 的「跨多次缺席连败」因此只在 `N=2` 下能被验证 |
+| 系统 6 的 `COMPANION_DAMAGE` 占位 | 6 的 GDD 写 3，系统 14 的真实值是 10，让 6 的 AC24/AC25 失效（**无 `X5` 标号，旧文误引**） | **影响**——F1 的 `battle.tMs` 全来自 6，基准值变了 8 h 锚点会移动 |
+| 系统 11 的 **Boss 箱单槽**（本会话发现，X11） | 8 h 缺席会通过 5/10 两面 Boss，`pending` 只有一个槽 | **影响**——第二次 Boss 箱覆盖第一次，`eventId` 已分配永不消费 |
+| 系统 19 的 **缺席 provenance**（本会话发现，X10） | 缺席进包物品若盖 `thisSession`，按 1.0/件可拆，白送约 60 essence/次 | **影响**——Pillar 6 在离线路径上的唯一漏洞 |
+
+
+##### return-summary-panel
+
+### 上游（9 个，全部已设计）
+
+| 系统 | 硬/软 | 本系统读/调什么 | 状态 |
+|---|---|---|---|
+| **18** offline-simulation | **硬** | `AbsenceOutcome` 全 **10** 字段；`null` 语义 | ✅；⚠ 缺 `axesFromLastAbsence` 布尔（X10） |
+| **17** failure-diagnosis | **硬** | **仅** `axes` / `axis` / `gap` / `unit`（其 F4 明令不读 `notes`） | ✅ 17 第 655 行已声明 |
+| **20** save-persistence | **硬** | `session.absenceSettled`、`session.autoOpenChests` | ✅ 已设计；⚠ `absenceSettled` 复位钩子缺失（X2） |
+| **1** state-envelope | **软** | 无直接接口；`Chest` 加字段需走它（经 11/20） | ⚠ 间接（X5 / X5b） |
+| **11** chest-system | **硬** | `openChest(chest, chest.lootBand, floor)`；`consumeChests(chests, n)`（**不存在**）；`chests.queue` 形状 | ⚠ X3 / X5 / X5b / X6 |
+| **9** loot-and-auto-pickup | **硬（经 11 间接）** | `openChest` 内部的 `dropOne`；**21 不直调 9** | ✅ |
+| **19** bag-cap | **硬** | `admit(bag, item)`（逐件）、溢出计数 | ✅ |
+| **13** essence-and-dismantle | **硬** | `applyOverflow(essence, n, provenance)`（按事件一次） | ✅ |
+| **25** vue-panels | **硬（下游）** | `SummaryView`（R1a）、序列事件、收尾标量 | ❌ 未设计 |
+
+### 下游（1 个，未设计）
+
+| 系统 | 读什么 |
+|---|---|
+| **25** vue-panels | `SummaryView`、序列事件（逐池点亮）、收尾标量、逐腿注脚表（**不归 21**，见 17 的 F4） |
+
+### 本系统要求上游履行的义务
+
+| 上游 | 义务 | 若不履行 |
+|---|---|---|
+| **18** | `stopReason` 恒在六值闭集 | 第七条值没有句子（E2） |
+| **18** | `failedAxes` 是完整 `DiagnosisScalar`（含 `axis` 与 `unit`） | 「差 27」在 heal/ttk 腿不可读（R3 / X16） |
+| **18** | 吐 `axesFromLastAbsence` 布尔（本次缺席是否零检验） | 没打过的早晨印「✕ 未通过」（X10） |
+| **17** | `gap` 用 `'INFINITY'` 哨兵并带 `unit` | 显示 `Infinity` 或跨单位误读（E5 / R3） |
+| **11** | `openChest` 是纯函数（`nextUint32`），`eventId` 在累积时分配 | **顺序影响产出**，R5 的前提失效（X3） |
+| **11** | `Chest` 记录产出时的 `lootBand` | band 漂移，Pillar 6 的闸门被绕过（X5 / E12） |
+| **11** | 提供 `consumeChests(chests, n)` 写者（取走已开箱） | 重复进入屏 2 重复开箱（X5b / E9） |
+| **20** | 在新缺席开始时把 `absenceSettled` 置回 `false` | 面板永不出现（X2） |
+| **1** | `Chest` 加字段时走迁移链 | 旧档的箱缺 band（经 11/20，间接） |
+
+### 本系统承诺给上游的
+
+| 系统 | 承诺 |
+|---|---|
+| **18** | 只读 `AbsenceOutcome`，**从不修改它**；`failedAxes` 为 null 时不显示诊断行 |
+| **17** | 只读 `axes` / `axis` / `gap` / `unit`，**不读 `notes`**——注脚表归 25 |
+| **20** | 只读 `absenceSettled` / `autoOpenChests`，**不自己造会话状态** |
+| **11** | 逐箱调 `openChest` 一次，按**数组序**（旧→新），**不重排、不跳过**；调 `consumeChests` 取走已开箱 |
+| **19** | 逐件调 `admit`，只读 `admitted` / `overflowed` |
+| **13** | 溢出不重算，只调 `applyOverflow`（唯一写者是 13，**21 也不写**） |
+
+
+##### run-progression-stall-and-band-gate
+
+**上游（3 个）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **4** floor-and-boss-definitions | **硬** | `FLOOR_COUNT`（= 楼层表行数）、`BOSS_FLOORS`（= 带 `bossId` 的楼层） | ✅ 系统 4 第 482 行已列出本系统 |
+| **15** boss-build-check | **硬** | `BossOutcome.passed`（一个布尔） | ✅ 系统 15 的下游表已列本系统 |
+| **7** xp-and-levels | **硬（反向义务）** | 不调用；依赖其 `isCapped` 真的丢 XP。本系统不读 level / levelCap（R6） | ✅ 系统 7 已于 2026-12-07 同步（X6 已落：不再把 16 列为 `isCapped` 消费者） |
+
+**下游（2 个，均无 GDD）**：
+
+| 系统 | 硬/软 | 读什么 |
+|---|---|---|
+| **18** offline-simulation | **硬** | `canWalk()` / `walkStep()` / `recordOfflineCheck()` / `recordManualAttempt()` / `resetAbsence()`；合成 `AbsenceOutcome`（含 `'time-expired'`）给 21 |
+| **21** return-summary-panel | **软** | 18 的 `AbsenceOutcome`（`stopReason` 或 `'time-expired'`）、`floor` |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 15 的 `passed` 是纯布尔 | 本系统无法计数 |
+| 系统 4 的 `FLOOR_COUNT` 与 Boss 层自洽 | R7 的终点可能不存在 |
+| 系统 7 的 `isCapped` 真的丢 XP | R6 的「只封 XP」没封住任何东西 |
+| **系统 3/4/9 提供 per-band 强度上限；系统 11 处理停滞窗口的宝箱累积** | 等级轴被封后，装备轴仍按频率产出同形装备 → wait 仍能变强（X1）；且停滞窗口按频率累积同 band 宝箱（OQ7） |
+
+**本系统要求下游做的**：
+
+| 义务 | 若未履行 |
+|---|---|
+| 系统 18 每次缺席开头调 `resetAbsence()` | 第二次缺席立刻 `check-budget`（E3） |
+| 系统 18 每层调 `canWalk()` 并用 `walkStep()` 推进（离线），不直接写 `floor` | 阻塞型停止被忽略；或违反 R1 唯一写者 |
+| 系统 18 合成 `'time-expired'` outcome 给 21 | 时间耗尽的晨报无从生成 |
+| 系统 18/在线路径不阻止 `maySubmit` | `stalled` 玩家永久软锁 |
+| 系统 21 显示 18 的 outcome | 玩家分不清「卡住」和「出 bug」 |
+| **无人**写 `progression` 四字段 | 在线与离线分叉（R1） |
+
+**本系统明确不做**：推进时钟（→ 18）、跑战斗（→ 15）、算 XP（→ 7）、定义楼层（→ 4）、组装属性（→ 8）、**决定装备的 per-band 强度上限（→ 3/4/9，X1）**。
+
+
+##### save-persistence
+
+### 上游（2 个，全部已设计）
+
+| 系统 | 硬/软 | 本系统读/调什么 | 状态 |
+|---|---|---|---|
+| **1** state-envelope-and-migrations | **硬** | `encode(slices, meta)` / `load(bytes)` / 片注册表 | ✅ 已实现 66 测试 |
+| **2** counter-rng | **硬** | `rng` 片（经信封；本系统不认识字段） | ✅ |
+
+### 下游（4 个）
+
+| 系统 | 依赖性质 | 它读本系统的什么 | 状态 |
+|---|---|---|---|
+| **19** bag-cap | **硬** | `currentSessionId`（其 X2） | ✅ 已设计，**等它** |
+| **18** offline-simulation | **硬** | `lastSeenAt`、钳制后的 `elapsedFor18` | ✅ 已设计，其 E13 指明钳制归本系统 |
+| **21** return-summary-panel | **硬** | `absenceSettled`（其 X2）、`autoOpenChests`（其 X7） | ✅ 已设计，**等它** |
+| **32** fastify-backend | **软** | 同一份信封契约 | ❌ Beta |
+
+### 本系统要求上游履行的义务
+
+| 上游 | 义务 | 若不履行 |
+|---|---|---|
+| **1** | `encode` 纯函数、不读时钟 | `savedAt` 无法在调用前盖好（R2） |
+| **1** | 每个 `ok:false` 携带 `raw` | 导出路径无数据（R8） |
+| **1** | `createRegistry` 失败可捕获 | 启动白屏（其 §Dependencies 要求「渲染可见诊断」） |
+| **1** | `CURRENT` 单调不减 | 回滚锁死全场玩家（其 C-4） |
+| **2** | `cursor` 是普通整数 | 无法进信封 |
+
+### 本系统承诺给下游的
+
+| 下游 | 承诺 |
+|---|---|
+| **19** | `currentSessionId ∈ [1, 2³¹−1]`，单调不减，**只在 `absent > 60` 时推进** |
+| **18** | `elapsedFor18 ∈ [0, 604800]`，整数秒，已钳制 |
+| **21** | `absenceSettled` 在屏 2 完成后才置真；`autoOpenChests` 默认真 |
+| **所有** | 任何失败路径都交出一个 `raw` 字符串 |
+
+### 本系统不依赖 18 —— 这是硬约束
+
+索引 C-3 段原文：「**20 save-persistence is ← 1, 2 — not ← 18.**」理由：让持久化依赖全项目最难的系统，既堵住导出/导入按钮（概念升进 MVP 的廉价保险），又把启动顺序藏进一个系统。
+
+**所以 R13 的启动顺序是契约，不是函数。** 本系统**不提供** `bootstrap()`；`src/main.ts` 按 R13 的顺序调 1 / 18 / 21。
+
+> **这是一条容易被"顺手实现"破坏的约束。** 一个 `bootstrap()` 只需 20 行，看起来完全合理——但它会让 20 的测试依赖 18，而 18 依赖 12 个系统。**测试半径会从 2 个系统变成 14 个。**
+
+
+##### state-envelope-and-migrations
+
+**上游：无。**
+
+**下游：**
+
+| 系统 | 状态 | 依赖性质 | 接口 | 谁拥有 |
+|---|---|---|---|---|
+| **20 save-persistence** | 未设计 | **硬** —— 没有本系统就无法把状态变成可存的字节 | `encode(slices, meta) → EncodeResult`<br>`load(bytes \| null) → DecodeResult` | 本系统拥有结果形状；20 拥有调用时机、存储位置、`meta.savedAt` |
+| **32 fastify-backend** | 未设计（Beta） | **软** —— 跨端需要同一份契约，但单机游玩不需要 32 | `schemaVersion` + `sliceVersions` + 注册表构成跨端契约 | 本系统拥有契约；32 拥有传输与认证 |
+| **所有拥有片的系统**（2, 8, 11, 13, 16, 20 等） | 未设计 | **硬** —— 每个片必须登记 | 注册表一行 `{key, version, essential, make, parse, migrate}` | 各系统提供函数与 TS 类型；本系统拥有注册表的**形状** |
+
+### 本系统明确不依赖的
+
+- **18 offline-simulation** —— 索引 C-3 规定 `20 save-persistence ← 1, 2`，**不是 ← 18**。若本系统依赖 18，持久化就会依赖全项目最难的系统，而导出/导入按钮会被它堵住。
+- **19 bag-cap** —— 本系统在 F2 里**引用**背包上限 60，但那是"引用一个已知值以计算配额比"，不是数据依赖。
+
+### 交给系统 20 的义务（写在这里，让 20 继承）
+
+- `encode` + `setItem` ≤ 2 ms p99（背包满时）；**每次玩家决策最多存一次；60 Hz 循环里不保存**。
+- 任何 `ok: false` 或 `salvaged`：先提供导出，再提示；启动路径里 `createRegistry` 失败时渲染可见诊断，不让应用黑屏。
+- `meta.savedAt` 在 `encode` 前由 20 写入（本系统的 `encode` 是纯函数）。
+
+### 双向一致性待办
+
+`20` 和 `32` 都还没有 GDD，无法在它们那边记录"被 1 依赖"。**这两条在它们的 GDD 写出来时必须补上反向引用**，否则 `/review-all-gdds` 会把它们报成单向依赖。
+
+
+##### vue-panels
+
+### Upstream — hard (the system cannot work without it)
+
+| System | Provides | Status |
+|---|---|---|
+| 8 equipment-and-statblock | `currentBuild`, `submittedBuild`, `equip` / `unequip` / `submit` | ✅ Designed |
+| 9 loot-and-auto-pickup | `filterPresets`, `RARITY_WEIGHTS`, `setFilter` | ✅ In Review |
+| 11 chest-system | `queue`, `pending`, chest opening | ✅ Designed |
+| 12 attribute-points-and-respec | `spendPoint`, **`respec` (〔BLOCKED〕)** | ✅ Designed |
+| 13 essence-and-dismantle | `essence.value`, `dismantle`, `tierUp` | ✅ Designed |
+| 14 companion-and-stances | `stance`, `setStance` | ✅ Designed |
+| 19 bag-cap | `bag.items`, `bag.capacity` | ✅ Designed |
+| 20 save-persistence | the four failure messages | ✅ Designed |
+| 21 return-summary-panel | `SummaryView` | ✅ In Review |
+
+### Upstream — soft (enhances, does not block)
+
+| System | Provides | Status |
+|---|---|---|
+| 17 failure-diagnosis | `Diagnosis` (the diagnosis screen's spec lives in 17) | ✅ In Review |
+| 30 audio-state-cues | the implementation behind `setVolume` / `setMuted` | ❌ **Undesigned** |
+
+### Downstream
+
+| System | Depends on what | Status |
+|---|---|---|
+| 31 onboarding | panels as the landing points for guidance | ❌ Undesigned |
+
+### What 25 requires of its upstreams
+
+| Upstream | Obligation | State |
+|---|---|---|
+| **12** | Export `respec()` so one call returns every point | ❌ **Not pinned** → E3, OQ1 |
+| **9** | Define how the three `filterPresets` fields map to the bitmask | ✅ Present |
+| **13** | Author the "tier-up does not raise armour penetration" copy; 25 renders, never writes it | ✅ Present (E6) |
+| **20** | Author the four failure message semantics; 25 does not write them | ✅ Present |
+
+### What 25 promises its upstreams
+
+| Downstream | Promise |
+|---|---|
+| 8 / 12 / 14 / 13 | **Always writes through pure functions**, never touches a slice directly |
+| 20 | Panels **write no save**; open/close state never enters `session` |
+| 21 | Does not re-implement the return summary screen |
+| 17 | Does not re-implement the diagnosis screen |
+
+---
+
+### ⚠ Toolchain risks — handed to `technical-director`, not solved here
+
+**None of these is a UI design question, and each can stop 25 from compiling or
+from being verified at all:**
+
+| # | Risk | Evidence | Impact |
+|---|---|---|---|
+| **T1** | **TypeScript 7 has no JavaScript API**, and the Vue SFC toolchain needs one | `docs/engine-reference/web/breaking-changes.md` explicitly recommends installing both 6.0 and 7.0 | 25's build may not start |
+| **T2** | **`@vitejs/plugin-vue` is installed but not registered in `vite.config.ts`** | `.claude/docs/technical-preferences.md`: "not yet wired — nothing imports them" | `.vue` files **do not compile today** |
+| **T3** | **`tsconfig.json` does not check `.vue`** | `include:["src"]` + `types:["vite/client"]` | A panel's TypeScript errors are invisible to CI |
+| **T4** | **No UI engine reference exists** | `docs/engine-reference/web/modules/` **does not exist** | Feasibility never checked against the pinned engine |
+
+**Owner: `technical-director` + `devops-engineer`.** This GDD records and points
+at them; it does not decide the fix. **All four must be resolved before 25's
+first story can start** — T2 in particular means there is currently no way to
+build a panel at all.
+
+
+##### xp-and-levels
+
+**上游（2 个）**：
+
+| 系统 | 硬/软 | 接口 | 双向一致？ |
+|---|---|---|---|
+| **4** floor-and-boss-definitions | **硬** | `levelCap`（按 `bandIndex` 取）；`EnemyRow.xpReward`（**新增字段**） | ✅ 系统 4 第 478 行已列本系统为下游 |
+| **6** combat-resolution | **硬** | `CombatOutcome.outcome` 四值 | ✅ 系统 6 第 177 / 535 行已列本系统为下游 |
+
+> **本系统不读系统 5。** 索引第 51 行与第 130 行把 `attributes-and-derived-stats` 列为本系统的上游，那是**方向反了**：链条是 **7 产出 `level` → 12 消费它产出点数 → 5 消费点数**。系统 5 是下下游。已修正索引。
+
+**下游（4 个）**：
+
+| 系统 | 硬/软 | 它读什么 |
+|---|---|---|
+| **12** attribute-points-and-respec | **硬** | `unspentPoints`（经 `spendPoint()`） |
+| **16** run-progression-stall-and-band-gate | **反向前提（无代码依赖）** | **不调用 `isCapped`**。系统 16 不读等级；它只依赖本系统的一条事实——`isCapped` 在撞顶处**真的丢弃** XP，Pillar 6「等待不产生等级强度」才成立（见 X4） |
+| **18** offline-simulation | **硬** | `grantXP` |
+| **5** attributes-and-derived-stats | **间接** | 不直接读；`level − 1` 经 12 传给它 |
+
+**本系统要求上游做的（反向义务）**：
+
+| 义务 | 理由 | 若未履行 |
+|---|---|---|
+| 系统 4 新增 `EnemyRow.xpReward ≥ 0` | R2 的唯一 XP 来源 | 无 XP 可得，等级永远 1 |
+| 系统 4 的 `lootBand` 必须按 band 锁定 | E1：本系统封 XP，封不住掉落 | `level_cap` 只是半个洞 |
+| 系统 6 的 `outcome` 四值必须是闭集 | R2 按值决定是否给 XP | 无法区分 `win`/`retreat` 与 `timeout` |
+
+**本系统向他们承诺的**：
+
+1. `level` 单调不减，`1 ≤ level ≤ levelCap`
+2. `unspentPoints ≤ level − 1` 恒成立
+3. 撞顶后 `xp = 0`，无残留
+4. 纯函数，可被离线重放
+
+**本系统明确不做的事**：不合属性（→ 5）、不加点（→ 12）、不掉落（→ 9）、不判战斗（→ 6/15）、不读时钟、不用 RNG。
+

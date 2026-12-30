@@ -8,7 +8,7 @@ framework:
   last_upgraded: 2026-11-09
 
 project:
-  stage: Concept
+  stage: Technical Setup
   goal: hobby
 
 # NOTE: this template ships with no `modes:` block, and the six knobs below must
