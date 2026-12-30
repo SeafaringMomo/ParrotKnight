@@ -79,8 +79,8 @@ export function createCodec(deps: CodecDeps): Codec {
     if (typeof meta.gameBuild !== 'string') {
       return { ok: false, reason: 'invalid-meta', detail: 'gameBuild must be a string' };
     }
-    if (meta.tickHz !== 30 && meta.tickHz !== 60) {
-      return { ok: false, reason: 'invalid-meta', detail: `tickHz must be 30 or 60, got ${String(meta.tickHz)}` };
+    if (meta.tickHz !== 1 && meta.tickHz !== 30 && meta.tickHz !== 60) {
+      return { ok: false, reason: 'invalid-meta', detail: `tickHz must be 1, 30 or 60, got ${String(meta.tickHz)}` };
     }
     if (!isUint32Value(meta.seed)) {
       return { ok: false, reason: 'invalid-meta', detail: `seed must be a uint32, got ${String(meta.seed)}` };
@@ -366,7 +366,7 @@ function validate(parsed: unknown): ValidateResult {
     return { ok: false, detail: 'sliceVersions is not a string-to-integer map' };
   }
   if (!isMeta(meta)) {
-    return { ok: false, detail: 'meta must be { savedAt: integer >= 0, gameBuild: string, tickHz: 30|60, seed: uint32, affixAlgoVersion: integer >= 1 }' };
+    return { ok: false, detail: 'meta must be { savedAt: integer >= 0, gameBuild: string, tickHz: 1|30|60, seed: uint32, affixAlgoVersion: integer >= 1 }' };
   }
 
   // Every present slice must record the version it was written at (C-1); without
@@ -410,7 +410,7 @@ function isMeta(value: unknown): boolean {
     Number.isInteger(meta.savedAt) &&
     meta.savedAt >= 0 &&
     typeof meta.gameBuild === 'string' &&
-    (meta.tickHz === 30 || meta.tickHz === 60) &&
+    (meta.tickHz === 1 || meta.tickHz === 30 || meta.tickHz === 60) &&
     isUint32Value(meta.seed) &&
     typeof meta.affixAlgoVersion === 'number' &&
     Number.isInteger(meta.affixAlgoVersion) &&

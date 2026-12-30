@@ -577,6 +577,29 @@ describe('encode refuses to write a save it cannot read (C-1, C-4)', () => {
 });
 
 describe('meta is validated as integer seconds (C-6)', () => {
+  it('accepts tickHz 1, the MVP logic rate (2026-12-29)', () => {
+    // The architecture rules the MVP logic step at 1 Hz so the online loop and the
+    // offline segment driver share one frequency (system 2's E2 refusal can never fire).
+    // The validator previously accepted only 30 or 60, which made every save written
+    // under that ruling unreadable.
+    const codec = codecOf([slice('a')], 3);
+    const r = codec.encode({ a: {} }, { savedAt: 0, gameBuild: 'g', tickHz: 1, seed: 7, affixAlgoVersion: 1 });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      const back = JSON.parse(r.bytes) as { meta: { tickHz: number } };
+      expect(back.meta.tickHz).toBe(1);
+      expect(codec.load(r.bytes).ok).toBe(true);
+    }
+  });
+
+  it('still refuses a tickHz outside {1, 30, 60}', () => {
+    const codec = codecOf([slice('a')], 3);
+    for (const bad of [0, 2, 59, 61, -1]) {
+      expect(codec.encode({ a: {} }, { savedAt: 0, gameBuild: 'g', tickHz: bad, seed: 7, affixAlgoVersion: 1 }))
+        .toMatchObject({ ok: false, reason: 'invalid-meta' });
+    }
+  });
+
   it('refuses a fractional or negative savedAt on encode', () => {
     const codec = codecOf([slice('a')], 3);
     expect(codec.encode({ a: {} }, { savedAt: 1.5, gameBuild: 'g', tickHz: 60, seed: 7, affixAlgoVersion: 1 })).toMatchObject({ ok: false, reason: 'invalid-meta' });
