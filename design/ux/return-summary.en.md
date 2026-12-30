@@ -201,7 +201,7 @@ Concept threshold 5 lists "the failed axis" among the scalars, **but "scalar" do
 ### ASCII Wireframe
 
 ```
-Desktop (≥ 768 px)
+Desktop (≥ 800 px)
 ┌──────────────────────────────────────────────────────────────┐
 │                                                              │
 │                                                              │
@@ -329,7 +329,7 @@ Phone portrait (380–430 px)
 | **Screen 2 · full speed** | Two taps | All pools light in order within one frame (still in order) |
 | **Screen 2 · closing** | Last pool lights | Shows the `closingScalar` line; **holds until leaving** (120 ms later) |
 | **Screen 2 · interrupted** | Chest opening throws | Lit pools stay lit; the rest stay dark; **shows the opened count**; 120 ms later into the world layer |
-| **Phone portrait** | Width < 768 px | Single column; text wraps; button full-width (see wireframe) |
+| **Phone portrait** | Width < 800 px | Single column; text wraps; button full-width (see wireframe) |
 | **Existing save (after ITP eviction)** | — | **This screen does not show** (`fresh` has no absence); no dedicated state |
 | **Player turned off offline simulation** | Settings | **This screen does not show** (21's E4) |
 | **Auto-open turned off** | `session.autoOpenChests == false` | The queue **persists**, and the sequence plays on return — this is the behaviour only "off" has (21 E11: **on = opened at accumulation = empty queue = no screen 2**) |

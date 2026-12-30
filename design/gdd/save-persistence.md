@@ -40,6 +40,8 @@
 | **21** return-summary-panel | 「本次缺席已结算」标记 | `session.absenceSettled` |
 | **21** return-summary-panel | 自动开箱开关 | `session.autoOpenChests` |
 
+**下游（1 个）**：**25 vue-panels**（Stage B）读本系统写的四条失败消息文本（配额/迁移/畸形/ITP），渲染但不撰写——见 `vue-panels.md` §Downstream/§What 25 requires of its upstreams（该行在 `gate-technical-setup-2026-12-29.md` 的 B-4 之前缺失，本行补上以闭合双向性）。
+
 **它不给的东西同样重要**：它**不**组装 `load → migrate → offline → summary` 的顺序。索引明文写着「Boot composition belongs in `src/main.ts` / a bootstrap module, specified as a contract in 17's and 20's GDDs」——**本 GDD 就是那个契约**，而实现在 `main.ts`。让 20 拥有 `bootstrap()` 会使 20 依赖 18，而索引禁止（「20 ← 1, 2 — not ← 18」）。
 
 > **① 会话标识是本系统唯一真正的设计决定。** 它不能是 `savedAt`（19 已否决：刷新页面 = 新会话，玩家重进一次就能把 60 件按 1.0 拆，Pillar 6 的 94 倍被动洞原样重开）。它必须是**持久化的、单调递增的整数**，且**只在真正的缺席边界推进**。用户裁定（2026-12-10）：**离开超过 `ABSENCE_THRESHOLD_SEC = 60` 秒后回来 = 新会话**。这个阈值同时是 `18` 的「要不要跑离线」的判据——**一个数，两个用途，且必须同一个数**，否则会出现「是新会话但没跑离线」（物品按 1.0 拆，但时间没推进）这种自相矛盾的状态。
@@ -54,7 +56,7 @@
 
 **一句话幻想**：**「我不在的时候，我没丢东西。」**
 
-**玩家时刻**：三天后打开游戏。**面板说第 13 层，背包里还在，essence 还在。** 他没想过存储——这正是成功的样子。
+**玩家时刻**：三天后打开游戏。**面板说「第 10 层，计入 6 小时」，背包里还在，essence 还在。** 他没想过存储——这正是成功的样子。（一天还是三天不再有差别：D-3 之后超过 6 小时的缺席产出相同，所以「离开多久」这一维在**这里**归零——留在面板上的只有「你不在的时候路走了 6 小时」。）
 
 **为什么是 `indirect` 而不是无幻想**：一个纯基础设施也有它的幻想，而它的幻想是**否定的**——「没有意外」。本系统**成功地不存在**，这本身就是玩家体验的一部分（Pillar 1 的「不死，只退」在存储层的落地：**任何存档路径都不得让玩家付出角色**）。
 
@@ -340,7 +342,7 @@ advanceSession(session, now)        -> SessionSlice   // lastSeenAt 高水位 + 
 | 下游 | 承诺 |
 |---|---|
 | **19** | `currentSessionId ∈ [1, 2³¹−1]`，单调不减，**只在缺席边界推进** |
-| **18** | `elapsedFor18 ∈ [0, 604800]`，整数秒，**已钳制** |
+| **18** | `elapsedFor18 ∈ [0, 21600]`（`IDLE_GAIN_CAP_SEC`），整数秒，**已钳制** |
 | **21** | `absenceSettled` 在屏 2 完成后才置真；`autoOpenChests` 默认真 |
 | **所有** | 任何失败路径都交出一个 `raw` 字符串 |
 
@@ -355,7 +357,8 @@ The absence-resolution formula is defined as:
 ```
 absent(lastSeen, now)  = (lastSeen == 0) ? 0 : max(0, now − lastSeen)
 newSession(lastSeen, now) = (lastSeen == 0) OR (absent > ABSENCE_THRESHOLD_SEC)
-elapsedFor18          = min(absent, MAX_ABSENCE_SEC)
+elapsedFor18          = min(absent, IDLE_GAIN_CAP_SEC)      # 收益上限，D-3
+absentGuarded         = min(absent, MAX_ABSENCE_SEC)        # 时钟跳变护栏，不进收益
 lastSeen'             = max(lastSeen, now)
 ```
 
@@ -366,11 +369,12 @@ lastSeen'             = max(lastSeen, now)
 | `lastSeen` | int | 0 – 2⁵³ | `session.lastSeenAt` | 整数秒 Unix；0 = 从未存过 |
 | `now` | int | 0 – 2⁵³ | `floor(Date.now()/1000)` | 当前整数秒 |
 | `ABSENCE_THRESHOLD_SEC` | int | **60** | 本系统 | 超过它 = 新会话 + 跑离线 |
-| `MAX_ABSENCE_SEC` | int | **604800** | 系统 18（其 E13） | 交 18 前的硬上界（168 h） |
+| `IDLE_GAIN_CAP_SEC` | int | **21600**（6 h） | 本系统（D-3） | **收益上限**：交 18 的缺席最多推进这么久 |
+| `MAX_ABSENCE_SEC` | int | **604800** | 系统 18（其 E13） | **时钟跳变护栏**（168 h），不再定义收益（R5） |
 | `absent` | int | 0 – 2⁵³ | calculated | 真实缺席秒（未钳制） |
-| `elapsedFor18` | int | **0 – 604800** | calculated | 交 18 的值（已钳制） |
+| `elapsedFor18` | int | **0 – 21600** | calculated | 交 18 的值（已钳制到收益上限） |
 
-**Output Range:** `absent ≥ 0`；`elapsedFor18 ∈ [0, 604800]`。
+**Output Range:** `absent ≥ 0`；`elapsedFor18 ∈ [0, 21600]`。
 
 **Example（全部复算 2026-12-10）：**
 
@@ -380,10 +384,12 @@ lastSeen'             = max(lastSeen, now)
 | 1795000000 | +30 s | 30 | 30 | **否**（刷新页面） | 不变 |
 | 1795000000 | +61 s | 61 | 61 | **是** | 1795000061 |
 | 1795000000 | −100000 s（回拨） | **0** | 0 | **否** | **1795000000（不后退）** |
-| 1795000000 | +7 d | 604800 | **604800** | 是 | 1795604800 |
-| 1795000000 | +10⁹ s | 1000000000 | **604800** | 是 | 2795000000 |
+| 1795000000 | +7 d | 604800 | **21600** | 是 | 1795604800 |
+| 1795000000 | +10⁹ s | 1000000000 | **21600** | 是 | 2795000000 |
 
-**Invariants:** `elapsedFor18 ≤ MAX_ABSENCE_SEC` 恒成立；`lastSeen'` 单调不减；**`elapsedFor18 ≤ absent` 且只在 `absent > MAX_ABSENCE_SEC` 时严格小于**；时钟回拨后 `absent` 为 0 直到时钟越过 high-water mark。
+**Invariants:** `elapsedFor18 ≤ IDLE_GAIN_CAP_SEC` 恒成立；`lastSeen'` 单调不减；**`elapsedFor18 ≤ absent` 且只在 `absent > IDLE_GAIN_CAP_SEC` 时严格小于**；时钟回拨后 `absent` 为 0 直到时钟越过 high-water mark。
+
+> **例表后两行的 `elapsedFor18` 是 21,600，不是 604,800（2026-12-28）。** D-3 把收益上限从「不封顶」改成 6 h，但 F1 公式、变量表和例表一度仍是 `MAX_ABSENCE_SEC`——**R5 的散文改对了，可执行部分没改**。同一类缺陷在 AC 8/9 里更直接：按 R5 实现，那两条会返回 21,600 而不是 604,800，即测试必然失败。
 
 > **`lastSeen'` 用 `max` 而不是直接赋值，是一个被 Python 抓到的修正。** 初稿写 `lastSeen = now`：时钟回拨 100,000 秒后再过 61 秒，`absent = (now' − 回拨后的 now) = 61 > 60` → **假装有一次一分钟的缺席**。改成 high-water mark 后，回拨期间 `absent` 恒为 0——**玩家把系统时间往回拨，什么也得不到**。这与 Pillar 6 同向：不靠时钟取巧。
 
@@ -440,7 +446,7 @@ budgetMs  = 2                                       # p99，背包满时
 
 `absent = max(0, …)` 钳成 0；`lastSeenAt = max(旧, now)` 不后退（F1）。
 
-**结果**：玩家把时间往回拨，**得不到任何缺席**，也**不会**把 `currentSessionId` 推进。往前拨会得到一次钳到 168 h 的缺席——**但 18 的 F4 证明超过 11.67 h 就是死时间**，所以往前拨也只能拿到「一次全通关」，而那是 12 h 就能拿到的。**没有取巧空间。**
+**结果**：玩家把时间往回拨，**得不到任何缺席**，也**不会**把 `currentSessionId` 推进。往前拨会得到一次大缺席——**但它在交 18 前被钳到 `IDLE_GAIN_CAP_SEC = 6 h`（R5，D-3）**，所以往前拨多久都只拿到同样的 6 小时进度，与正常离开 6 小时**逐位相同**。D-3 之前这个方向还有「一次全通关」的诱惑（168 h 足以走完 15 层）；现在没有了——**6 h 只推到第 10 层，到不了 `floor-cap`**（18 的锚点表）。**没有取巧空间。**
 
 **E5 — 存档写到一半页面关闭。**
 
@@ -541,7 +547,7 @@ budgetMs  = 2                                       # p99，背包满时
 | 下游 | 承诺 |
 |---|---|
 | **19** | `currentSessionId ∈ [1, 2³¹−1]`，单调不减，**只在 `absent > 60` 时推进** |
-| **18** | `elapsedFor18 ∈ [0, 604800]`，整数秒，已钳制 |
+| **18** | `elapsedFor18 ∈ [0, 21600]`（`IDLE_GAIN_CAP_SEC`），整数秒，已钳制 |
 | **21** | `absenceSettled` 在屏 2 完成后才置真；`autoOpenChests` 默认真 |
 | **所有** | 任何失败路径都交出一个 `raw` 字符串 |
 
@@ -555,12 +561,13 @@ budgetMs  = 2                                       # p99，背包满时
 
 ## Tuning Knobs
 
-**本系统只有三个旋钮，且都不是平衡数值。**
+**本系统只有四个旋钮，且都不是平衡数值。** 其中 `IDLE_GAIN_CAP_SEC` 是唯一真正的**经济**旋钮（D-3，2026-12-25 由 6 h 定收益）；其余三个是工程阈值。
 
 | 旋钮 | 值 | 安全范围 | 调大 | 调小 |
 |---|---|---|---|---|
 | `ABSENCE_THRESHOLD_SEC` | **60** | 30 – 300 | 300 时「刷新一下」变成新会话并跑离线，产生大量无意义面板 | 30 时慢网络重载会被判成缺席 |
-| `MAX_ABSENCE_SEC` | **604800**（168 h） | 86400 – 604800 | 一周以上无机制意义（18 的 F4 证明 11.67 h 后是死时间） | 低于 11.67 h 会截断合法的全通关缺席 |
+| `IDLE_GAIN_CAP_SEC` | **21600**（6 h） | 3600 – 43200 | 回归得越久给得越多，「多挂机」重新变成收益函数（Pillar 6 失效） | 一次缺席推不过一层，「回来就是原地」 |
+| `MAX_ABSENCE_SEC` | **604800**（168 h） | 86400 – 604800 | 时钟跳变护栏放宽，无机制影响 | **不影响收益**（`IDLE_GAIN_CAP_SEC` 才是上限）；不要调小到低于 `IDLE_GAIN_CAP_SEC` |
 | `STORAGE_KEY` | `'parrotknight.save.v1'` | 固定 | — | — |
 
 **`ABSENCE_THRESHOLD_SEC` 是唯一会影响体验的一个**：它与 18 的离线判定**共用同一个数**（F1 的告诫），所以改它必须同时改 18 的 R13 条件——**它们不是一个系统的旋钮，是两个系统共用的一个常量**。
@@ -658,7 +665,7 @@ budgetMs  = 2                                       # p99，背包满时
 
 ## Acceptance Criteria
 
-**38 条，分 7 组。**〔Unit〕需要注入假的 `localStorage`（系统 1 的 F2 已写明「测试可注入小值」）；〔Integration〕需要真实系统 1；〔Manual〕需要人工确认。
+**39 条，分 7 组。**〔Unit〕需要注入假的 `localStorage`（系统 1 的 F2 已写明「测试可注入小值」）；〔Integration〕需要真实系统 1；〔Manual〕需要人工确认。
 
 ### Group A — 会话标识（R4 / F1）
 
@@ -672,9 +679,10 @@ budgetMs  = 2                                       # p99，背包满时
 
 ### Group B — 钳制（R5）
 
-8. **GIVEN** 缺席 100,000 秒，**WHEN** 计算 `elapsedFor18`，**THEN** = 604,800。〔Unit〕
-9. **GIVEN** 缺席 7 天（604,800），**WHEN** 计算，**THEN** = 604,800（不截断）。〔Unit〕
-10. **GIVEN** 任意 `absent`，**WHEN** 计算，**THEN** `elapsedFor18 ≤ 604800` 且 `elapsedFor18 ≤ absent`。〔Unit〕
+8. **GIVEN** 缺席 100,000 秒，**WHEN** 计算 `elapsedFor18`，**THEN** = **21,600**（`IDLE_GAIN_CAP_SEC`，D-3）。〔Unit〕
+9. **GIVEN** 缺席 7 天（604,800），**WHEN** 计算，**THEN** = **21,600**（截断到 6 h，D-3）。〔Unit〕
+9b. **GIVEN** 缺席 20,000 秒（< 6 h），**WHEN** 计算，**THEN** = 20,000（**未被截断**）。〔Unit〕
+10. **GIVEN** 任意 `absent`，**WHEN** 计算，**THEN** `elapsedFor18 ≤ 21600` 且 `elapsedFor18 ≤ absent`。〔Unit〕
 
 ### Group C — 写入（R2 / R3 / R6 / R14）
 
@@ -765,9 +773,11 @@ R4 换会话与 R13 跑离线**必须是同一个数**（F1 的告诫）。当�
 
 **五个用户在 Phase 2 的裁定**：会话标识由**缺席边界**定义（不是每次启动、不是按日）；存储介质 **localStorage**；缺席阈值 **60 秒**；保存时机**只在决策点**；启动顺序**只给契约**（20 不拥有 `bootstrap()`）。
 
-**已复算的字面量**（Python，2026-12-10）：`absent` 在 fresh/30 s/61 s/回拨 100,000 s/7 d/10⁹ s 六种情形的取值；`elapsedFor18` 钳制后恒 ≤ 604,800。
+**已复算的字面量**（Python，2026-12-10）：`absent` 在 fresh/30 s/61 s/回拨 100,000 s/7 d/10⁹ s 六种情形的取值；`elapsedFor18` 钳制后恒 ≤ 21,600（D-3，2026-12-28 复算）。
 
 **发现并修正的设计错误**：初稿 `lastSeenAt = now` 会让时钟回拨后产生一次伪造的 61 秒缺席。改为 `max(旧值, now)` 的 high-water mark（F1 的告诫、E4、AC5）。
+
+**2026-12-28 — D-3 的 6 h 上限补进可执行部分。** R5 的散文早已写 6 h（`IDLE_GAIN_CAP_SEC = 21600`），但 F1 公式、变量表、例表、两处下游承诺、AC 8/9/10 仍是旧的 `MAX_ABSENCE_SEC = 604800`——**任何按 R5 实现都会让 AC 8/9 失败**。已改：F1 用 `IDLE_GAIN_CAP_SEC` 定收益、`MAX_ABSENCE_SEC` 降为时钟护栏；例表 +7d/+10⁹s 两行改为 21,600；新增 AC 9b（20,000 s 不截断）；Tuning Knobs 增 `IDLE_GAIN_CAP_SEC` 并注明 `MAX_ABSENCE_SEC` 不影响收益。同时回填系统 18 的 `elapsedSeconds` 范围（604800 → 21600），那是同一契约的接收端。AC 计数 38 → 39。
 
 **关掉的别人家的欠账**：19 的 X2（`currentSessionId`）、21 的 X2（`absenceSettled`）、21 的 X7（`autoOpenChests`）、18 的 E13（钳制）。
 **仍欠的**：系统 1 的下游表需回填（X1）；19 与 21 的 GDD 需标注「已由 20 提供」（X4 / X5）；18 的 R13 需引用本系统常量（X9）。

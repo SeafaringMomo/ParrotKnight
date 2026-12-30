@@ -4,7 +4,7 @@
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-07
 > **Last Verified**: 2026-12-07
-> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-07** — Phase 5 run in-session. Pillar 5 is served by R1: a two-parameter signature with no `rng` means "the wall is independent of randomness" is enforced by the compiler rather than by every implementer remembering not to use it. Pillar 4 is served by R5: each leg reports `actual` and `threshold`, so "your loadout was wrong" becomes a readable sentence rather than a boolean — and F5's refusal to short-circuit is what keeps the diagnosis honest (a leg the player has headroom on is still shown). Anti-pillars hold: no recommendation of what to change, no rewriting the player's judgement. **The CONCERNS are X1/OQ1 and OQ2.** X1: system 4's own 161-point build table lists `hybrid 44/34/9/58` as passing Boss 15, but F6's formula gives `taken 585` against `maxHp 580` — it fails by 5. OQ2: system 4's 11,329-build three-wall sweep was computed on the single-source model and does not include the companion, whose damage system 14 just raised to 43% of output. **Both attack Pillar 4 condition 2's evidence chain, and neither is this system's to fix.**
+> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-07** — Phase 5 run in-session. Pillar 5 is served by R1: a two-parameter signature with no `rng` means "the wall is independent of randomness" is enforced by the compiler rather than by every implementer remembering not to use it. Pillar 4 is served by R5: each leg reports `actual` and `threshold`, so "your loadout was wrong" becomes a readable sentence rather than a boolean — and F5's refusal to short-circuit is what keeps the diagnosis honest (a leg the player has headroom on is still shown). Anti-pillars hold: no recommendation of what to change, no rewriting the player's judgement. **The CONCERNS are X1/OQ1 and OQ2.** X1 (RESOLVED 2026-12-29): the "585/580" reading was this system's own truncation bug — `44/34/9/58` dropped the VIT dimension. Read as the 5-tuple `44/34/9/16/58` (RES 9, VIT 16, HP 58), `hybrid` PASSES Boss 15 at 540/580, matching system 4's table. There is no contradiction. OQ2: system 4's 11,329-build three-wall sweep was computed on the single-source model and does not include the companion, whose damage system 14 just raised to 43% of output. **OQ2 still attacks Pillar 4 condition 2's evidence chain and is not this system's to fix; X1 is now closed.**
 > **Implements Pillar**: Pillar 5 "the boss is an exam, and it examines your loadout" — this system is that exam's scoring machine: a pure function, no randomness, judging on the loadout the player last submitted; Pillar 4 "your loadout is the answer" — it turns "the loadout was right" into per-leg readable pass/fail rather than one boolean
 
 ## Summary
@@ -41,7 +41,7 @@ It has no companion and no stance. System 14 has just raised the companion to **
 
 **So the walls' existing values need essentially no change** — this only adds the two things they could not express: the companion and the stance. The divergence is concentrated in `sustain` (4%), because the timeline's damage is uneven in time (the player and companion beat at different frequencies) while `netSwingPermille` flattens it into an average.
 
-> **A finding that must be stated now: in system 4's 161-point build table, the `hybrid` row does not pass under F6's own formula.** `hybrid 44/34/9/58` against Boss 15: `taken(40 s) = 15×19 + 15×20 = 585` vs `maxHp = 580`, **short by 5, a loss**. But system 4's table lists it as a pass. My timeline model recomputes the same 585/580 (F6's single-source net TTK is 21.5 s, the timeline with the companion is 16.5 s; both are shorter than the 40 s window, so the survival leg's accumulated damage is computed over the full 40 s and is unaffected by TTK).
+> **W-4 closed (2026-12-29): the `585/580` was this system's own truncation error, not a contradiction with system 4.** `44/34/9/58` dropped a VIT place — system 4's header is the 5-tuple "POW/SPD/RES/VIT/HP", so the correct reading is `44/34/9/16/58` (RES 9, VIT 16, HP 58). Recomputed as the 5-tuple: `effArmor 9`, `DR 152`, `hitTaken 17`, corroded 19, `taken(40 s) = 15×17 + 15×19 = 540 < 580` → **pass**, matching system 4's table. System 17's review log (2026-12-11) already identified this as a VIT-truncation misread.
 >
 > **This is not a difference this system introduced — it is an arithmetic error or an unstated assumption in system 4's table** (perhaps `RES` was meant to be counted, but F6 does not read `RES`). Recorded as OQ1 / X1; **I did not take it upon myself to change system 4's table.**
 
@@ -467,18 +467,18 @@ takenUntil(ms) = pre × localHit + post × localHitCorroded
 
 **Output Range:** `actual = takenUntil(window)` ≥ 0; `threshold = maxHp`.
 
-**Example:** `hybrid 44/34/9/58` vs Boss 15, window 40 s (`dual` uses the timeout):
+**Example:** `hybrid 44/34/9/16/58` vs Boss 15, window 40 s (`dual` uses the timeout):
 
 ```
-effArmor = floor(9 × (1000 − 400) / 1000) = 5
-DRpermille = min(750, floor(1000 × 5 / (5 + 50))) = 90
-hitTaken = max(1, ceil(20 × (1000 − 90) / 1000)) = ceil(18.2) = 19
-corroded: effArmor 5/2 = 2 → DR 38 → hitTakenCorroded = ceil(20 × 962/1000) = 20
+effArmor = floor(16 × (1000 − 400) / 1000) = 9
+DRpermille = min(750, floor(1000 × 9 / (9 + 50))) = 152
+hitTaken = max(1, ceil(20 × (1000 − 152) / 1000)) = ceil(16.96) = 17
+corroded: effArmor 9/2 = 4 → DR 75 → hitTakenCorroded = ceil(20 × 925/1000) = 19
 ```
 
-**Exact recomputation (verified in Python):** `taken(40 s) = 15 × 19 + 15 × 20 = 585`, `maxHp = 58 × 10 = 580`, **585 ≥ 580 → fail**.
+**Exact recomputation (verified in Python, 2026-12-29):** `taken(40 s) = 15 × 17 + 15 × 19 = 540`, `maxHp = 58 × 10 = 580`, **540 < 580 → pass**.
 
-**This reproduces the contradiction in system 4's table's `hybrid` row** (recorded in the Overview): system 4's table lists it as a pass, but under F6's own formula (and this system's timeline) it is short by 5. **This system treats `585 < 580` as false, i.e. a loss.**
+**This agrees with system 4's table**: `hybrid` passes Boss 15. The old "short by 5" came from the 4-tuple truncation that read RES as VIT (W-4, closed 2026-12-29).
 
 **Boundaries:**
 
@@ -664,7 +664,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 |---|---|---|
 | system 4 F6 single-source vs this system's timeline (2,250 builds) | B5 100% / B10 96% / B15 99% | ✅ the wall values need no change |
 | `COMPANION_DAMAGE = 3` (system 6's old placeholder) | stance decisiveness stays 20%/2%/7%, but B10's `heal` leg fails far more often | ⚠ not re-measured, see OQ3 |
-| `hybrid 44/34/9/58 @ B15` | 585 / 580 → **fail** | ⚠ contradicts system 4's table, see OQ1 |
+| `hybrid 44/34/9/16/58 @ B15` | 540 / 580 → **pass** | ✅ matches system 4's table (W-4 closed) |
 
 ## Visual/Audio Requirements
 
@@ -710,7 +710,7 @@ Its only visual relevance is **the data shape the diagnosis screen needs** (see 
 
 | # | Document | Change | Status |
 |---|---|---|---|
-| **X1** | `floor-and-boss-definitions.md` F6's 161-point build table | `hybrid 44/34/9/58` is marked a pass, but F6's own formula gives `585 / 580` → **fail**. The table needs to be re-run and corrected, or an explanation given for why `RES` does not participate | ❌ **not landed**, see OQ1 |
+| **X1** | `floor-and-boss-definitions.md` F6's 161-point build table | **✅ closed (2026-12-29)**: the table is not wrong — this system truncated the 5-tuple. `44/34/9/16/58` recomputes to 540/580 → pass, matching the table | ✅ closed |
 | **X2** | `state-envelope-and-migrations.md` lines 115 / 125 | `submittedBuild`'s three-block ownership: `block` ← 8, `points` ← 12, `stance` ← 14. **This system only reads, never writes**; system 14's X1 already proposes the same change | ❌ **not landed** |
 | **X3** | `equipment-and-statblock.md`'s downstream table | **15 boss-build-check** should be listed as downstream (system 8 defines `submittedBuild`'s freeze semantics and this system consumes it). System 8's X2 only discusses type ownership, not who reads it | ❌ **not landed** |
 | **X4** | `combat-resolution.md` line 542 | the "does not list 15" conclusion should **stand** (the two really are parallel), but one sentence must be added: **system 15 is the only place system 6's timeline model is applied to a wall**, so any change to system 6's `dealt` / `taken` affects walls and must be reported to system 15 | ❌ **not landed** |
@@ -788,8 +788,8 @@ Its only visual relevance is **the data shape the diagnosis screen needs** (see 
 
 | # | Assertion | How verified |
 |---|---|---|
-| **AC18** | `hybrid 44/34/9/58 @ B15`: `effArmor 5`, `DR 90`, `hitTaken 19`, corroded `hitTaken 20` | literal |
-| **AC19** | same: `taken(40 s) = 15×19 + 15×20 = 585`, `maxHp = 580` → **fails** | literal |
+| **AC18** | `hybrid 44/34/9/16/58 @ B15`: `effArmor 9`, `DR 152`, `hitTaken 17`, corroded `hitTaken 19` | literal |
+| **AC19** | same: `taken(40 s) = 15×17 + 15×19 = 540`, `maxHp = 580` → **passes** (system 4's table is correct; the old 585/580 was the 4-tuple truncation, see W-4) | literal |
 | **AC20** | `guard`, `hitTaken 1` → `localHit = max(1, ceil(0.6)) = 1` | boundary (system 14 E1) |
 | **AC21** | `dual` wall with `window < 20000 ms` → everything uncorroded (the segment degenerates naturally) | boundary (E9) |
 | **AC21b** | `sustain` wall with `killable = false` → `survival`'s window falls back to `resolveTimeoutMs`, **not 0** | boundary (E11) |
@@ -839,7 +839,7 @@ Its only visual relevance is **the data shape the diagnosis screen needs** (see 
 
 | # | Question | Blocks | Answerable when |
 |---|---|---|---|
-| **OQ1** | **Is the `hybrid` row in system 4's 161-point build table an arithmetic error?** By F6's own formula it gives `585 / 580`, a fail, yet the table says pass. If the table is wrong it must be corrected; if the table is right, F6 has an unstated assumption (e.g. `RES` was supposed to participate). **Until this is clarified, system 4's "three-wall exclusivity" evidence has a known arithmetic gap.** | system 4's evidence chain | at system 4's re-review (**high priority**) |
+| **OQ1** | ~~Is the `hybrid` row in system 4's table an arithmetic error~~ **✅ closed 2026-12-29 (W-4)**: not an arithmetic error — this system truncated the 5-tuple `44/34/9/16/58` into the 4-tuple `44/34/9/58`, reading RES as VIT. Recomputed as the 5-tuple, 540/580 → pass, matching system 4's table. | — | ✅ closed |
 | **OQ2** | **Does system 4's F6 three-wall sweep (11,329 builds) count the companion?** System 14's X3/OQ1 already raises the same question: `COMPANION_DAMAGE = 10` raises player DPS by 74%. This system uses the timeline model, but **the sweep's conclusion was derived on the old model**. Does it need re-running under the new one? | Pillar 4 condition 2's evidence | at system 4's re-review (**high priority**) |
 | **OQ3** | **A stance changes the verdict in only 20% / 2% / 7% of builds (B10 only 2%).** That makes "a different best stance per boss" numerically very weak. Is this system's evidence too honest, or was system 4's B10 survival leg never binding in the first place (system 14 already recorded B10's clear defect: `glass` passes with no stance at all)? | Pillar 5's stance judgement surface | Stage A |
 | **OQ4** | **Is `TTK_SEARCH_CAP_PERMILLE = 2000` enough?** If a legitimate build's net TTK exceeds twice the timeout it is reported as `INFINITY` (unkillable) when it is merely slow. The slowest legitimate build needs measuring. | E12's correctness | Stage A |

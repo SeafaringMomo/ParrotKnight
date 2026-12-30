@@ -624,9 +624,9 @@ Each is independently verifiable by QA. **The literals below were calculated wit
 |---|---|---|
 | **AC1** | `2,159 s` → 0 chests; `2,160 s` → 1 chest | boundary |
 | **AC2** | `4,319 s` → 1; `4,320 s` → 2 | boundary |
-| **AC3** | 6 h → 10 chests; `elapsedSec > 21600` never occurs (20 clamps first) | literal |
-| **AC4** | 18 h → 30 chests (exactly capped) | literal |
-| **AC5** | 24 h → 30; 72 h → 30 (no further growth) | literal |
+| **AC3** | 8 h → 13 chests (formula value) | literal |
+| **AC4** | 6 h (21,600 s) → 10 chests; `elapsedSec > 21600` never occurs (20 clamps). The 18 h → 30 formula value is still unit-testable via `scheduledChests(64800, 0) = 30`, but that input is **unreachable** | literal (formula) + boundary (real ceiling) |
+| **AC5** | 24 h → 30; 72 h → 30 (no further growth) — both are **unreachable inputs** after the 6 h clamp; kept only because F1's formula defines them | literal |
 | **AC6** | `alreadyHeld = 10`, +8 h → 23 total | literal |
 | **AC7** | **`alreadyHeld = 18`, +8 h → 30 total** (not 31) | divergence point |
 | **AC8** | **`alreadyHeld = 30`, +8 h → still 30** | divergence point |

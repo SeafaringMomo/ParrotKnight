@@ -62,11 +62,15 @@
 ```json
 {
   "schemaVersion": 3,
-  "sliceVersions": { "rngCursor": 1, "equipped": 1, "bag": 2 },
-  "slices": { "rngCursor": {...}, "equipped": {...}, "bag": [...] },
+  "sliceVersions": { "rng": 1, "equip": 1, "bag": 2 },
+  "slices": { "rng": { "cursor": 0 }, "equip": { "equipped": {}, "submittedBuild": null },
+              "bag": { "items": [], "capacity": 60, "filterPresets": [] } },
   "meta": { "savedAt": 1795300000, "gameBuild": "0.4.1",
-            "tickHz": 60, "seed": 12345, "affixAlgoVersion": 1 }
+            "tickHz": 1, "seed": 12345, "affixAlgoVersion": 1 }
 }
+```
+
+> **片键是 `rng`/`equip`/`bag`，不是 `rngCursor`/`equipped`。** `rngCursor`、`equipped` 是**片内字段**（C-2 的表），片键必须逐字等于 `SLICE_KEYS` 的成员；`bag` 片是**对象**（`items[]`/`capacity`/`filterPresets`），不是数组。旧示例用了字段名当片键、并把 `bag` 写成数组，按本管道跑会在阶段 4 报 `unregistered-slice`、阶段 5 报 `slice-malformed`（2026-12-29 修正，评审 B-4）。`tickHz` 是 **`1`**——`30`/`60` 只在校验集合里合法，MVP 从不写它们（见 meta 表）。
 ```
 
 - `schemaVersion` — **单调递增整数**，从 1 开始。不是字符串，不是语义化版本。整数是硬要求（见 C-6）：链条靠整数推进，且 `JSON.stringify(NaN)` 会把它写成 `null`。
@@ -80,7 +84,7 @@
 |---|---|---|---|
 | `savedAt` | int（Unix 秒） | 20 | 存档时刻，不属于任何片的语义 |
 | `gameBuild` | string | 20 / 32 | 诊断用，不参与迁移 |
-| `tickHz` | int（30 或 60） | 2 | 世界参数，须在任何片 `parse` 之前可读（重放拒绝发生在阶段 2） |
+| `tickHz` | int（**1、30 或 60**） | 2 | 世界参数，须在任何片 `parse` 之前可读（重放拒绝发生在阶段 2）。**`1` 是 MVP 的值**（架构裁定 2026-12-29：所有规则已是整数秒，在线与离线同频）；`30`/`60` 为将来的亚秒规则保留 |
 | `seed` | uint32 | 2 | 世界随机流的根，同上；放进 `rng` 片会让「拒绝一个未来版本的片」与「读种子」耦合 |
 | `affixAlgoVersion` | int ≥ 1 | 3 | 物品派生规则版本，`bag` 与 `equip` **两片**共读，放任何一片都会变成跨片耦合 |
 
@@ -92,7 +96,7 @@
 | `SliceMap` | `slices` 那一张扁平表本身（内存中的游戏状态） | 运行时 |
 | `EnvelopeMeta` | `{savedAt, gameBuild, tickHz, seed, affixAlgoVersion}` | 只存在于字节边界与 `encode` 参数 |
 
-`encode(slices: SliceMap, meta: EnvelopeMeta)` 往字节里**盖章** `schemaVersion = CURRENT` 与各片的 `sliceVersions`；`decode`/`load` 返回 `SliceMap`。运行时没有人持有 `SaveFile`——它一读出来就被拆开。
+`encode(slices: SliceMap, meta: EnvelopeMeta) → EncodeResult` 往字节里**盖章** `schemaVersion = CURRENT` 与各片的 `sliceVersions`；**`load(bytes: string | null) → DecodeResult`** 是唯一的反向入口（**没有 `decode` 这个导出**——全文档凡写 `decode` 处都指 `load`，2026-12-29 统一，评审 B-2）。运行时没有人持有 `SaveFile`——它一读出来就被拆开。
 
 **C-2. 片注册表是唯一的权威。**
 
@@ -113,7 +117,7 @@
 - `version` — **该片自己的**版本号，独立于 `schemaVersion`。片可以不跟着全局版本走。
 - `essential` — **布尔，由片主人写。** 信封不判断某片重不重要——它只读这个布尔。`true` 表示该片迁移失败会毁掉整个存档；`false` 表示可以从 `make()` 重新开始（见 C-4 的抢救语义）。
 - `make` — **必需。** 缺席片、`freshState`、新版本新增片都从这里取默认值。这也是 `unregistered-slice` 与"缺席片"能区分开的根据。
-- `parse` — **必需。** `decode` 逐片调用；`{"bag": 42}` 这种"对象但形状错"的片在这里被拒成 `slice-malformed`，而不是让系统 19 到自己的代码里才崩。
+- `parse` — **必需。** `load` 在阶段 5 逐片调用它；`{"bag": 42}` 这种"对象但形状错"的片在这里被拒成 `slice-malformed`，而不是让系统 19 到自己的代码里才崩。
 - `migrate` — 一张从旧片版本到新片版本的函数表。键满足 `1 ≤ from < version`；**缺席片不走 `migrate`，走 `make`**（见 C-3 阶段 6）。
 
 **为什么是这样而不是 `{key, type, version, migrate}`：** TypeScript 的 `type` 在运行时被擦除，不能作为运行时行的字段。片类型作为**编译期泛型**存在于片的模块里（`export type BagSlice = {...}`），注册表行携带的是它的**运行时构造与校验**（`make`/`parse`/`migrate`）。索引 C-4 的 `type` 一栏据此改写（见 Cross-References）。
@@ -127,13 +131,13 @@
 | `bag` | `items[]`、`capacity`、`filterPresets` | 19 bag-cap（物品形状归 3） |
 | `essence` | `value`、`accumulator` | 13 essence-and-dismantle |
 | `progression` | `floor`、`consecutiveBossLosses`、`checksThisAbsence`、`cleared`、`lastFailureAxes` | 16 run-progression |
+| `levels` | `level`、`xp`、`unspentPoints` | 7 xp-and-levels / 12 attribute-points |
+| `chests` | `queue`、`pending` | 11 chest-system |
+| `session` | `currentSessionId`、`lastSeenAt`、`absenceSettled`、`autoOpenChests` | 20 save-persistence |
 
 > **`cleared` 是 2026-12-07 新增的第四字段（系统 16 的 X5）。** 它区分「已打赢 Boss 15、通关」与「到第 15 层、Boss 还没打」——两者在有 `cleared` 之前都是 `{floor: 15, …}`，系统 16 无法把 `floor-cap` 与「停在 15 层等 Boss」分开。它**取代**了原计划给 `lastBossId` 的位置（系统 16 证明 `lastBossId` 可从其余三字段推导，无需持久化，见 16 的 OQ3）。
 >
 > **对片版本的影响：`progression` 升到 `version: 2`，迁移是 `migrate: { 1: (raw) => ({ ...raw, cleared: false }) }`。** 旧存档（三字段）迁移后 `cleared = false` 是正确的默认——达到第 15 层但未通关与旧存档语义一致。`cleared` 的 `make()` 默认值同样是 `false`。这是片级 `version` 递增的用途本身（C-2：片版本独立于 `schemaVersion`），不需要动 `schemaVersion`，也不需要动 `SLICE_KEYS`（片键不变）。
-| `levels` | `level`、`xp`、`unspentPoints` | 7 xp-and-levels / 12 attribute-points |
-| `chests` | `queue`、`pending` | 11 chest-system |
-| `session` | `currentSessionId`、`lastSeenAt`、`absenceSettled`、`autoOpenChests` | 20 save-persistence |
 
 **索引 C-4 的表头据此改写为「片键 / 片内字段 / 拥有者」**，否则 `rngCursor`、`floor` 会被误读成片键，而 C-2 要求片键逐字匹配（Cross-References 记录这次改写）。
 
@@ -148,7 +152,7 @@
 | 阶段 | 做什么 | 可能的失败 |
 |---|---|---|
 | 0 parse | `JSON.parse(bytes)` | `malformed-envelope` |
-| 1 validate | 四键齐全；`schemaVersion` 是整数 ≥ 1；`sliceVersions` 是 `{string→int ≥ 1}` 且每个**在场**片都有版本；`slices` 是对象；`meta` 是五字段对象（`savedAt` 整数 ≥ 0、`gameBuild` 字符串、`tickHz ∈ {30,60}`、`seed` 是 uint32、`affixAlgoVersion` 是整数 ≥ 1） | `malformed-envelope` |
+| 1 validate | 四键齐全；`schemaVersion` 是整数 ≥ 1；`sliceVersions` 是 `{string→int ≥ 1}` 且每个**在场**片都有版本；`slices` 是对象；`meta` 是五字段对象（`savedAt` 整数 ≥ 0、`gameBuild` 字符串、`tickHz ∈ {1,30,60}`、`seed` 是 uint32、`affixAlgoVersion` 是整数 ≥ 1） | `malformed-envelope` |
 | 2 版本裁决 | `stored < CURRENT` 继续；`= CURRENT` 跳到阶段 4；`> CURRENT` 拒绝 | `unknown-schema-version` |
 | 3 信封链 | 对 `v ∈ [stored, CURRENT)` 调 `ENVELOPE_MIGRATIONS[v](saveFile)` | `envelope-migration-failed` / `migration-chain-incomplete` |
 | 4 注册检查 | `slices` 每个键必须属于 `SLICE_KEYS` | `unregistered-slice` |
@@ -159,8 +163,10 @@
 
 ```ts
 export const ENVELOPE_MIGRATIONS: Readonly<Record<number, (f: SaveFile) => SaveFile>>;
-// 完整性不变量（模块加载时校验）：keys(ENVELOPE_MIGRATIONS) ⊇ {1 .. CURRENT-1}
+// 完整性不变量（**读档时**校验）：keys(ENVELOPE_MIGRATIONS) ⊇ {1 .. CURRENT-1}
 ```
+
+> **这条不变量是运行时的，不是类型层的（2026-12-29 修正，评审 B-9）。** 旧稿说它「模块加载时校验」，Cross-References 又说「用 `satisfies` + `tsc --noEmit` 覆盖」——**两条都不成立**：TypeScript 无法表达「一个 `Record<number, F>` 覆盖一个数值区间」，而 `CURRENT` 是注入的（AC4、F1 都写明「测试可注入」），所以按构造就不可能有静态检查。**正确的位置是读档路径**：链上有洞时，`load` 返回 `{ ok:false, reason:"migration-chain-incomplete", from, to }`——这是 `codec.ts:206` 已经实现的行为，也是 OQ5 拒绝「模块加载抛异常」的同一理由（抛异常会黑屏，且 `main.ts` 捕获不到）。**不要把它写成模块加载断言。**
 
 两个 `migrate` 不许同名混淆：信封链叫 `ENVELOPE_MIGRATIONS`，每次拿整个 `SaveFile`、返回 `SaveFile`；片迁移是注册表行里的 `migrate`，每次拿**该片的裸数据**、返回新数据。
 
@@ -187,6 +193,9 @@ type FailureReason =
   | { reason: "slice-migration-failed";   slice: string; from: number; to: number }
   | { reason: "slice-future-version";     slice: string; stored: number; registered: number }
   | { reason: "slice-malformed";          slice: string; detail: string };
+
+// 每个失败都携带原始字节，且可附带抢救清单（AC17 依赖后者，2026-12-29 修正，评审 B-6）：
+type DecodeFailure = { ok: false; raw: string; recovered?: string[]; lost?: string[] } & FailureReason;
 ```
 
 - **不写入**——内存中的状态不被替换，磁盘上的字节不被覆盖。
@@ -194,7 +203,7 @@ type FailureReason =
 - **每个失败都携带原始字节**（`raw: string`）：导出路径的来源。导出与提示属于系统 20，本系统只交出字节与名字。
 - **`fresh` 是"无字节"，不是失败。** 它同时覆盖首次启动与**存档被驱逐**——二者从字节上不可区分，本系统无法分辨，必须如实标注为 ambiguous（见 Edge Cases），而不是伪装成 `loaded`。
 - **`salvaged` 是 Pillar 1 的实现。** 若某片迁移失败但它是 `essential: false`，该片退回 `make()`，其余片保留，返回 `salvaged` 并列出 `recovered`/`lost`。若失败的是 `essential: true` 片，才返回 `ok: false`——即便如此，`recovered`/`lost` 也随结果返回，让系统 20 能说"背包读不出来，但角色是安全的"而不是笼统的"存档坏了"。
-  **MVP 可以全部片 `essential: true`（等价今天的全拒绝）**，但这是**记录在案的取舍**，不是默认：任何想把"角色"与"某片数据"分开的系统，把该片设 `false` 即可。
+  **MVP 的八个片全部 `essential: true`（已定，2026-12-29）。** 这意味着 MVP 里 `salvaged` **不会在真实存档上出现**——任何一片坏了就是 `ok:false`。这不是遗漏，是记录在案的取舍：Stage A 的八个片都有因果关联（丢 `progression` 而留下 `equip` 会产出一个能打却没进度的半状态），而救援的价值要在系统 32 的多端合并里才显现。**AC16（非 essential 片的 salvaged）是对**将来**加片的契约测试，不是对 MVP 八片的测试**；想验证它必须自造一个 `essential:false` 的测试片。任何想把"角色"与"某片数据"分开的系统，把该片设 `false` 即可——届时 `salvaged` 才进入生产路径。
 
 `unknown-schema-version` 的 `stored > current` 特殊情形：那是**新版本客户端写的档被旧客户端读到**，不是数据坏了。它走同一条失败路径（不写入），系统 20 据此提示"请更新"而不是"存档损坏"。
 
@@ -208,7 +217,11 @@ type FailureReason =
 structuredClone(slices) 不抛                      // 抓闭包、DOM、WeakMap、Symbol 值
 JSON.parse(JSON.stringify(slices)) toStrictEqual 等于 slices   // 抓 Map/Set/Date/undefined 键/NaN/-0
 所有对象原型为 Object.prototype 或 Array.prototype  // 抓类实例、策略对象
+// 注意：递归遍历必须**先判 null**——Object.getPrototypeOf(null) 抛异常，
+// 而合法纯状态里嵌套 null 是常见的（2026-12-29 修正，评审 SD）
 ```
+
+**检查顺序是契约的一部分，不是实现细节。** `roundTrip` 按 `clone → json → prototype` 的顺序跑，**返回第一个失败的 `side`**：一个持有 `Map` 的类实例返回 `side:"json"`（第二条先挂），而不是 `"prototype"`；`BigInt` 在类实例里同理。AC22 的可复现性依赖这个顺序，所以它写在这里而不是留给实现（2026-12-29 修正，评审 SD）。
 
 **为什么必须第三条——这是实算的，不是惯例。** 一条 `structuredClone` **不抛**、JSON 深等**会过**的路径：类实例。`structuredClone({b: new Boss()})` 成功，但把原型剥成 `Object.prototype`，`b.hit` 变成 `undefined`；`JSON.parse(JSON.stringify(...))` 得到同样的普通对象。若深等用 `toEqual`（它忽略原型），两条断言**全部通过**——而概念文档点名的正是"策略对象/类实例进了 `GameState` 就无声丢方法"（`game-concept.md` line 391）。只有**原型遍历**或 `toStrictEqual` 能抓住它。
 
@@ -226,7 +239,7 @@ JSON.parse(JSON.stringify(slices)) toStrictEqual 等于 slices   // 抓 Map/Set/
 | `BigInt` / 循环引用 | `BigInt` 保留、**循环成功** | **抛异常** | 需 `encode` 返回 Result（见下） |
 | **类实例** | **成功，剥原型** | 丢方法 | **只有第三条抓** |
 
-`BigInt` 与循环引用会让 `JSON.stringify` **抛异常**，所以 `encode` 必须返回 `EncodeResult` 而非裸字符串，把抛异常变成 `{ ok: false, reason: "unserializable" }`——否则最糟的时刻（保存中）才炸。`EncodeResult` 另有 `invalid-meta`（`savedAt` 非整数或为负、`gameBuild` 非字符串、`tickHz` 不在 `{30,60}`、`seed` 非 uint32、`affixAlgoVersion` 非 ≥1 的整数，C-6）与 `unregistered-slice-key`（`slices` 里有注册表不认识的键——**`encode` 绝不写出自己读不回的档**）。
+`BigInt` 与循环引用会让 `JSON.stringify` **抛异常**，所以 `encode` 必须返回 `EncodeResult` 而非裸字符串，把抛异常变成 `{ ok: false, reason: "unserializable" }`——否则最糟的时刻（保存中）才炸。`EncodeResult` 另有 `invalid-meta`（`savedAt` 非整数或为负、`gameBuild` 非字符串、`tickHz` 不在 `{1,30,60}`、`seed` 非 uint32、`affixAlgoVersion` 非 ≥1 的整数，C-6）与 `unregistered-slice-key`（`slices` 里有注册表不认识的键——**`encode` 绝不写出自己读不回的档**）。
 
 **C-6. 时长一律整数秒。**
 
@@ -290,11 +303,15 @@ The version_verdict formula is defined as:
 | 输入 | 结果 | 判定 |
 |---|---|---|
 | `stored = null`（无字节） | `{kind:"fresh"}` | ✅ **必须显式判 null**；朴素 `for (v=stored; v<CURRENT)` 在 `null` 上会跑 `migrate[null]` |
-| `stored` 不是整数（含 `"3"`、`1.5`、`-1`、`NaN`） | `{kind:"invalid"}` | ✅ **类型检查必须在这里，不能在别处**：`"2" >= 1 && "2" < 3` 为真，数值守卫会放过字符串 |
-| `stored = 0`（有字节但版本 0） | `{kind:"invalid"}` | ✅ 版本从 1 起 |
+| `stored` 不是整数（含 `"3"`、`1.5`、`-1`、`NaN`） | `{kind:"malformed"}` | ✅ **类型检查必须在这里，不能在别处**：`"2" >= 1 && "2" < 3` 为真，数值守卫会放过字符串 |
+| `stored = 0`（有字节但版本 0） | `{kind:"malformed"}` | ✅ 版本从 1 起 |
 | `stored = CURRENT` | `{kind:"current"}` | ✅ 常态 |
 | `stored < CURRENT` | `{kind:"migrate", steps: CURRENT - stored}` | ✅ |
 | `stored > CURRENT` | `{kind:"future"}` | ✅ 不能是负数，不能尝试迁移 |
+
+> **`kind:"malformed"` 就是 C-3 阶段 1 的 `reason:"malformed-envelope"`，不是第二个值（2026-12-29 修正，评审 B-7）。** 旧稿这里写的是 `kind:"invalid"`，但 `invalid` 不在 `FailureReason` 联合里——F1 产出了一个没有出口的裁决，而 C-3 阶段 1 与 Edge Cases 对**同一组输入**（`"3"`、`1.5`、`-1`、`0`）写的都是 `malformed-envelope`。两处必须同名同义：`verdict` 的 `malformed` 由调用方映射到 `{reason:"malformed-envelope"}`,一一对应。
+>
+> **`JSON.parse("null")` 也是 `malformed`，不是 `fresh`（评审 SD 补充）。** 线 296 只挡住了 JS 的 `null`（无字节 = 调用方传 `null`），但字节串 `"null"` 解析出来也是 `null`——那是**有字节、但字节不是对象**，属于 `malformed-envelope`。判据必须是「调用方传进来的 `bytes` 是 `null`」→ `fresh`，而不是「解析结果是 `null`」→ `fresh`。
 
 **迁移链永不过期。** `CURRENT = 200` 时一份 `v1` 存档要跑 199 步——**这是可以接受的代价，不是要修的问题。** 但"毫秒级"是一个**必须由契约保证**的说法，不是形容词：迁移跑在刚 parse 出来的对象上，**不得每步 clone、不得每步重新序列化**（实测：浅拷贝每步 ~0.05 ms；每步 `structuredClone` ~220 ms；每步 JSON 往返 ~102 ms）。契约写进 C-3，预算写进 Tuning Knobs。
 
@@ -316,21 +333,25 @@ The save_quota_ratio formula is defined as:
 | Variable | Type | Range | Source | Description |
 |----------|------|-------|--------|-------------|
 | `bagSize` | int | 0–60 | 系统 19（背包上限） | 背包内物品数；**有硬上限 60** |
-| `item_bytes` | int | **~68**（实测，2026-11-24） | calculated | 一件物品序列化后的**码元数**，按概念已选形状 `{baseId, rarity, ilvl, affixSeed}`；见 Open Question 2 |
-| `Σ_其它片 slice_chars` | int | **~282**（实测，2026-11-24） | calculated | 除 `bag` 外全部 8 个注册片 + 信封 + `meta`。**不是常数 174**（旧稿只算 4 个片）也**不是 2,600**（那是按 155 码元/件反推的错误值） |
+| `item_bytes` | int | **~68**（无 `spec`）/ **~74**（`spec:null`）/ **~124**（已指定 `spec`） | calculated（系统 19 实测，`bag-cap.md:211`） | 一件物品序列化后的**码元数**。形状 `{baseId, rarity, ilvl, affixSeed, spec?}`——**第五字段 `spec` 是 2026-12-07 加入的**（系统 13 水槽写 `spec.kBoost`/`spec.alloc`，`item-and-affix-model.md:96`）。旧稿只写 68，**漏了 `spec`**（2026-12-29 修正，评审 R-1）；见 Open Question 2 |
+| `Σ_其它片 slice_chars` | int | **~282**（实测，2026-11-24） | calculated | 除 `bag` 外**其余 7 个**注册片 + 信封 + `meta`（总注册 8 片，`bag` 除外 = 7）。**不是常数 174**（旧稿只算 4 个片）也**不是 2,600**（那是按 155 码元/件反推的错误值）。旧稿写「全部 8 个」是数错了——8 是注册总数，减 `bag` 是 7（2026-12-29 修正，评审 SD） |
 | `QUOTA_CHARS` | int | 5,242,880 | 平台常量（5 MiB **码元**） | 浏览器按 UTF-16 码元计配额；测试可注入小值 |
 
-**Output Range:** 正常游玩 **~0.084%**（全注册表，背包满）。这是设计意图——存档应该小到永远不是问题。
+**Output Range:** 正常游玩 **~0.090%**（全注册表，背包满，含 `spec:null`；全部 `spec` 已指定时最坏 **~0.095%**，系统 19 的实测上界是 **0.147%**）。这是设计意图——存档应该小到永远不是问题。
 
-**Example:** `bagSize = 60` → `60 × 68 + 282 = 4,362` 码元，占 5,242,880 的 **0.083%**。**实测 `encode` 输出 4,421 码元**，与公式差 <1.5%，差异来自逐件分隔符。
+**Example:** `bagSize = 60` → `60 × 68 + 282 = 4,362` 码元（无 `spec` 形态）；含 `spec:null` 时 `60 × 74 + 282 = 4,722` 码元，占 5,242,880 的 **0.090%**。**实测 `encode` 输出 4,421 码元**（无 `spec` 形态，与公式差 <1.5%，差异来自逐件分隔符）。
 
-**边界验算（2026-11-24 由实现实测）：**
+**边界验算（2026-11-24 由实现实测；2026-12-29 补 `spec` 形态）：**
 | `bagSize` | `save_chars`（实测） | `ratio` | 判定 |
 |---|---|---|---|
 | 0 | 282 | 0.0054% | ✅ 空背包仍有全注册表固定开销 |
-| **60（上限）** | **4,421** | **0.084%** | ✅ 常态上界 |
+| **60（上限，无 `spec`）** | **4,421** | **0.084%** | ✅ 常态下界 |
+| **60（上限，含 `spec:null`）** | **~4,722** | **0.090%** | ✅ 常态（所有物品都有可选字段） |
+| **60（上限，最坏：全部已指定 `spec`）** | **~7,722** | **0.147%** | ✅ 系统 19 的实测上界（`bag-cap.md:211`） |
 | 1,000 | ~68,300 | 1.3% | ⚠️ 无上限时仍可写，但设计已偏离意图 |
 | 14,774（7 天缺席的实测物品数） | **1,019,687** | **19.45%**（按码元）/ **39%**（若浏览器按字节计） | ❌ 逼近配额，**会写失败** |
+
+> **「常态上界」的正确定义是最坏形态，不是最好形态（2026-12-29 修正，评审 R-1）。** 旧表只列了 0.084%（无 `spec`），把一个**下界**当成了常态上界；系统 19 已实测最坏 0.147%（60 件全部带指定 `spec`）。结论不变（都远低于 1% 门限），但「正常游玩 ~0.084%」这个说法只在未来所有物品都不带 `spec` 时成立，而 `spec:null` 是**每件都有**的。AC26 的门限据此保持 `< 0.01`，但基准值应以 0.147% 为约束。
 
 **单位纪律：** 若目标浏览器把配额按**字节**（UTF-16 双字节）计，上表所有比值**翻倍**，14,774 行从 19.45% 变成 39%——结论相同（逼近配额），但数字翻倍。**实施前必须在三个目标浏览器各写一次已知大小的字符串实测**，把 `QUOTA_CHARS` 的性质钉死；在那之前，本表按码元陈述。
 
@@ -383,6 +404,7 @@ The roundtrip_coverage formula is defined as:
 - **如果 `slices` 里有一个片在信封链之后仍不在闭集**：`unregistered-slice`，**整体拒绝**。不忽略、不丢弃；也**不抢救**——未登记的键没有 `essential` 声明，且它几乎总是"有人加了数据却没登记"的开发者错误，不是可舍弃的玩法数据。
 - **如果注册表里有一个片在 `slices` 里不存在**：`make()` 生成——不是错误。新版本新增片时，旧存档当然没有它。
 - **如果 `slices` 或 `sliceVersions` 是数组、字符串或 `null`**：`malformed-envelope`。
+- **如果 `sliceVersions` 里有一个键对应的片在 `slices` 里不存在**：**容忍并忽略该版本条目**（按 `make()` 填充，同下一条）——它不是错误，只是旧版本写过某片后又把它拆掉的情形。**但这是一处需要显式决定的语义**：旧稿的阶段 1 只要求"每个**在场**片都有版本"，从没说要拒绝"有版本但不在场"的键，于是它是被静默吞掉的。本稿明确：**不拒绝、不报错、忽略**（2026-12-29 修正，评审 SD/R-6）。若要改成拒绝，必须同时给一个新的 `FailureReason` 成员——现在没有，所以选忽略。
 - **如果某片 `sliceVersions[key] > 注册 version`**：`slice-future-version`，**无论该片是否 `essential`，一律整体拒绝**——抢救它会让系统 20 下次保存时覆盖新版本数据，正是 C-4"不写入"要防的路径。
 - **如果某片内容形状错（如 `slices.bag = 42`）**：`parse` 拒成 `slice-malformed`，不让系统 19 到自己的代码里才崩。
 - **如果两个片注册了同一个 `key`**：`createRegistry(defs)` 返回 `{ ok: false, reason: "duplicate-slice-key", key }`——**不是模块加载抛异常**（Open Question 5 已定）。
@@ -395,7 +417,7 @@ The roundtrip_coverage formula is defined as:
 - **如果迁移链中途产生不含必需片的中间态**：不校验中间态，只校验**最终态**。中间态是迁移实现细节。
 - **如果迁移链的某一步是恒等函数**：允许，但不登记。`migrate[n]` 的键必须满足 `1 ≤ n < version`。
 - **如果状态通过了迁移但过不了往返守门**：**构建期失败**，不是运行时。守门以阻断性单测存在，且**必须对每个注册片的 `make()` 与 `freshState` 跑一遍**，否则"已登记的片不可能含不可序列化之物"只是断言，不是保证。
-- **如果迁移函数的**输出**含不可序列化之物**：单测的 fixture 约束不到迁移的**输出**。因此守门还必须对每个已登记的迁移函数（信封与片）跑一遍 `roundTrip(output)`。
+- **如果迁移函数的**输出**含不可序列化之物**：单测的 fixture 约束不到迁移的**输出**。因此需要一个**显式的迁移夹具表**（每条迁移登记 `{input → expectedOutput}`），对每条的 `expectedOutput` 跑 `roundTrip`。**旧稿写「对每个已登记的迁移函数跑 `roundTrip(output)`」是**不可实现的**——迁移的入参是 `unknown`/`SaveFile`，没有声明的定义域，测试无法枚举它的输出。夹具表就是那个定义域，必须显式登记（2026-12-29 修正，评审 B-5）。**
 
 **并发与重复**
 
@@ -404,7 +426,7 @@ The roundtrip_coverage formula is defined as:
 
 **容量**
 
-- **如果 `setItem` 抛 `QuotaExceededError`**：系统 20 的失败路径。本系统的 F2 给它一个可测前提：`bagSize ≤ 60` 时占 ~0.23%。**配额是**同源**共享的**：同一站点的其它键、其它标签页会竞争，**别的站点不会**（不同源）。Safari 私密浏览 / 存储被禁时首次 `setItem` 即抛（有效配额≈0），这是一条独立的 Edge Case，归系统 20。
+- **如果 `setItem` 抛 `QuotaExceededError`**：系统 20 的失败路径。本系统的 F2 给它一个可测前提：`bagSize ≤ 60` 时占 **0.147%（最坏形态，全部带指定 `spec`）**，常态 0.084–0.090%。**旧稿这里写「~0.23%」，那个数对不上 F2 的 0.084%、AC26 的 0.084%、也没有 `bag-cap.md` 的 0.147% 与之对应——是遗留笔误（2026-12-29 修正，评审 R-2）。** 配额是**同源**共享的：同一站点的其它键、其它标签页会竞争，**别的站点不会**（不同源）。Safari 私密浏览 / 存储被禁时首次 `setItem` 即抛（有效配额≈0），这是一条独立的 Edge Case，归系统 20。
 - **如果存档超过 1 MB**：记录一条诊断。1 MB 在 60 件上限下约等于 **237 倍**余量（实测满档 4,421 码元；要 15,000+ 件才够 1 MB），所以它**只能被 bug 触发**（有人加了个无界数组），不是"设计漂移"的早期信号。**真正的漂移哨兵是每片条目数**（背包 61 就报）——见 Tuning Knobs。
 
 ## Dependencies
@@ -415,9 +437,9 @@ The roundtrip_coverage formula is defined as:
 
 | 系统 | 状态 | 依赖性质 | 接口 | 谁拥有 |
 |---|---|---|---|---|
-| **20 save-persistence** | 未设计 | **硬** —— 没有本系统就无法把状态变成可存的字节 | `encode(slices, meta) → EncodeResult`<br>`load(bytes \| null) → DecodeResult` | 本系统拥有结果形状；20 拥有调用时机、存储位置、`meta.savedAt` |
+| **20 save-persistence** | **已设计**（`save-persistence.md`） | **硬** —— 没有本系统就无法把状态变成可存的字节 | `encode(slices, meta) → EncodeResult`<br>`load(bytes \| null) → DecodeResult` | 本系统拥有结果形状；20 拥有调用时机、存储位置、`meta.savedAt`。20 已把 1 列为硬上游（`save-persistence.md:11`） |
 | **32 fastify-backend** | 未设计（Beta） | **软** —— 跨端需要同一份契约，但单机游玩不需要 32 | `schemaVersion` + `sliceVersions` + 注册表构成跨端契约 | 本系统拥有契约；32 拥有传输与认证 |
-| **所有拥有片的系统**（2, 8, 11, 13, 16, 20 等） | 未设计 | **硬** —— 每个片必须登记 | 注册表一行 `{key, version, essential, make, parse, migrate}` | 各系统提供函数与 TS 类型；本系统拥有注册表的**形状** |
+| **所有拥有片的系统**（2, 8, 11, 13, 16, 20） | **已设计** | **硬** —— 每个片必须登记 | 注册表一行 `{key, version, essential, make, parse, migrate}` | 各系统提供函数与 TS 类型；本系统拥有注册表的**形状** |
 
 ### 本系统明确不依赖的
 
@@ -432,7 +454,7 @@ The roundtrip_coverage formula is defined as:
 
 ### 双向一致性待办
 
-`20` 和 `32` 都还没有 GDD，无法在它们那边记录"被 1 依赖"。**这两条在它们的 GDD 写出来时必须补上反向引用**，否则 `/review-all-gdds` 会把它们报成单向依赖。
+**32 还没有 GDD，无法在它那边记录"被 1 依赖"；20 已设计且已列 1 为硬上游（`save-persistence.md:11`）。** 32 的那条在它的 GDD 写出来时必须补上反向引用，否则 `/review-all-gdds` 会把它报成单向依赖。**2026-12-29：本节旧稿同时点名 20 与 32，但 20 的反向引用已经存在——本节已按其实际状态修正（评审 R-3）。**
 
 ## Tuning Knobs
 
@@ -481,27 +503,27 @@ The roundtrip_coverage formula is defined as:
 | `design/gdd/game-concept.md` | Pillar 2 | "游戏在没有你的时候推进"——Player Fantasy 引用的原文 |
 | `design/gdd/game-concept.md` | Technical Considerations | `structuredClone` 往返断言列为 MVP 保险项；整数秒规则；`JSON.stringify` 丢方法的既有风险；**Safari ITP ~7 天驱逐**（Player Fantasy 时长边界的来源） |
 | `design/gdd/game-concept.md` | Open Questions § 已定 2026-11-24 | 背包上限 60、7 天 14,774 件物品——F2 的两个输入 |
-| `docs/engine-reference/web/breaking-changes.md` | §TS 5→6/7 | TypeScript 7.0 是原生编译器、无 JS API——注册表不得依赖类型层代码生成；注册表完整性用 `satisfies` 在 `src/` 内检查，由 `tsc --noEmit` 覆盖 |
+| `docs/engine-reference/web/breaking-changes.md` | §TS 5→6/7 | TypeScript 7.0 是原生编译器、无 JS API——注册表不得依赖类型层代码生成。**注册表行的形状**（`{key, version, essential, make, parse, migrate}`）可用 `satisfies` 在 `src/` 内检查，由 `tsc --noEmit` 覆盖；**但链完整性 `keys ⊇ {1..CURRENT-1}` 不是类型层能表达的**（`CURRENT` 注入、数值区间），它是读档时返回 `migration-chain-incomplete` 的运行时检查（见 C-3）。 |
 | `.claude/rules/design-docs.md` | — | 本节为必需（Dependencies 命名了其他 GDD） |
 
-**本系统未引用其他 GDD 的公式或数值定义。** 它引用 `bag_cap = 60` 用于配额比计算，权威来源是系统 19（尚未设计），本 GDD 只记录引用关系。
+**本系统未引用其他 GDD 的公式或数值定义。** 它引用 `bag_cap = 60`（及 `bag-cap.md` 实测的物品码元 68/74/124）用于配额比计算，权威来源是系统 19（**已设计**：`bag-cap.md`，其 `BAG_CAPACITY` 在 registry 里引用本系统），本 GDD 只记录引用关系。
 
 ## Acceptance Criteria
 
-全部为 **Logic** 类型（AC 25–26 为 **Integration/契约** 类型），位于 `tests/unit/state-envelope/`（Web 测试根见 `.claude/docs/directory-structure.md`；命名 `[module].test.ts`）。契约测试放 `tests/unit/state-envelope/contract.test.ts`。**本系统没有 Visual 或 UI 验收标准**——它不可见。**任何单测不得碰 `localStorage`**（Vitest 跑在 node，无 jsdom；且存储是系统 20 的边界）。
+全部为 **Logic** 类型（AC 25–26 为 **Integration/契约** 类型），位于 `tests/unit/state-envelope/`（Web 测试根见 `.claude/docs/directory-structure.md`；命名 `[module].test.ts`）。契约测试放 `tests/unit/state-envelope/contract.test.ts`。AC28 是**编译期类型测试**，由 `yarn test:typecheck` 覆盖，不进 `vitest run`。**本系统没有 Visual 或 UI 验收标准**——它不可见。**任何单测不得碰 `localStorage`**（Vitest 跑在 node，无 jsdom；且存储是系统 20 的边界）。
 
 ### 信封与注册表（C-1, C-2）
 
-1. **GIVEN** `codec = createCodec(registry, ENVELOPE_MIGRATIONS, 3)` 且 `state = { rng: { cursor: 1 } }`（片键 `rng`，`rngCursor` 是片内字段）、`meta = { savedAt: 0, gameBuild: "t", tickHz: 60, seed: 12345, affixAlgoVersion: 1 }`（**五字段，C-7 后必需**），**WHEN** `JSON.parse(codec.encode(state, meta).bytes)`，**THEN** 顶层键恰为 `["meta","schemaVersion","sliceVersions","slices"]`，且 `schemaVersion === 3`（整数）。**旧夹具只给 `{savedAt, gameBuild}` 两字段，会被现在的 `invalid-meta` 拒绝（C-3 阶段 1 要求五字段齐全）。**
-2. **GIVEN** 注册表恰有 4 行，存档含全部 4 片，**WHEN** `codec.load(bytes)`，**THEN** `result.state` 的键恰为那 4 个；且 `sliceVersions` 在字节里逐片记录了写入版本。
+1. **GIVEN** `codec = createCodec({ registry, envelopeChain: ENVELOPE_MIGRATIONS, current: 3 })`（**唯一的构造签名**：对象参数、字段名 `envelopeChain`，与 `src/game/save/codec.ts:54` 一致）且 `state = { rng: { cursor: 1 } }`（片键 `rng`，`rngCursor` 是片内字段）、`meta = { savedAt: 0, gameBuild: "t", tickHz: 1, seed: 12345, affixAlgoVersion: 1 }`（**五字段，C-7 后必需**），**WHEN** `const r = codec.encode(state, meta); if (!r.ok) throw new Error(r.reason); JSON.parse(r.bytes)`（**先窄化联合，再读 `.bytes`**——`EncodeResult` 是判别联合，见 C-5），**THEN** 顶层键恰为 `["meta","schemaVersion","sliceVersions","slices"]`，且 `schemaVersion === 3`（整数）。**旧夹具有三处错：`createCodec(registry, ENVELOPE_MIGRATIONS, 3)` 是位置参数（代码是对象参数）、`tickHz: 60`（MVP 写 `1`，见 meta 表与架构第 395 行）、直接读 `.bytes`（联合未窄化）（2026-12-29 修正，评审 B-1/B-3/R-4）。**
+2. **GIVEN** 一份**真实注册表**（行数 = `SLICE_KEYS` 的 8 个成员）与 `bytes = codec.encode(freshState(), meta)`，**WHEN** `codec.load(bytes)`，**THEN** `Object.keys(result.state).sort()` 深等于 `SLICE_KEYS` 排序后的 8 个；**AND** `JSON.parse(bytes).sliceVersions` 深等于 `{ 每个 key: 该行注册 version }`。**旧稿写「注册表恰有 4 行」——闭集是 8，C-1 示例是 3，这个夹具自相矛盾且未绑定 `SLICE_KEYS`（2026-12-29 修正，QA 评审）。**
 3. **GIVEN** 一份 `slices` 含未登记片 `"newThing"` 的字节 `R`，**WHEN** `codec.load(R)`，**THEN** `result` 匹配 `{ ok:false, reason:"unregistered-slice", slice:"newThing", raw:R }`；**AND** 连调两次结果深度相同（纯函数，替代"磁盘未改"断言）。
 
 ### 迁移链（C-3, F1）
 
-4. **GIVEN** `createCodec({ envelopeMigrations:{1:spyA,2:spyB}, current:3 })` 与 `schemaVersion:1` 的字节，**WHEN** `load`，**THEN** `spyA` 调一次、`spyB` 调一次、`spyA` 先于 `spyB`，`result.ok === true`。
+4. **GIVEN** `createCodec({ registry, envelopeChain: {1:spyA, 2:spyB}, current: 3 })`（对象参数；**字段是 `envelopeChain`，不是 `envelopeMigrations`**）与 `schemaVersion:1` 的字节，**WHEN** `load`，**THEN** `spyA` 调一次、`spyB` 调一次、`spyA` 先于 `spyB`，`result.ok === true`（2026-12-29 修正，评审 B-1）。
 5. **GIVEN** 信封链 `1→2` 抛异常，**WHEN** `load`，**THEN** `2→3` 不被调用，返回 `{ ok:false, reason:"envelope-migration-failed", from:1, to:2, raw }`。
 6. **GIVEN** 片 `run` 的 `migrate[1]` 抛异常，**WHEN** `load`，**THEN** 返回 `{ ok:false, reason:"slice-migration-failed", slice:"run", from:1, to:2, raw }`。
-7. **GIVEN** `CURRENT = 3` 且 `schemaVersion = 2` 的字节，**WHEN** `load`，**THEN** **只**调用 `migrate[2]` 一次，`migrate[1]` 零次。
+7. **GIVEN** `CURRENT = 3` 且 `schemaVersion = 2` 的字节，**WHEN** `load`，**THEN** **只**调用 **`ENVELOPE_MIGRATIONS[2]`** 一次、`ENVELOPE_MIGRATIONS[1]` 零次（**点名信封链**，避免与片迁移的 `migrate[2]` 混淆，2026-12-29 修正，QA 评审）。
 8. **GIVEN** `schemaVersion = 7`、`CURRENT = 3`，**WHEN** `load`，**THEN** 任何迁移零次，返回 `{ ok:false, reason:"unknown-schema-version", stored:7, current:3, raw }`。
 9. **GIVEN** 一个已登记但存档缺失的片，**WHEN** `load`，**THEN** 该片由 `make()` 填充，`migrate` 不被调用，`ok: true`（**不是** `unregistered-slice`）。
 10. **GIVEN** 某片 `sliceVersions[key] = 3` 而注册 `version = 2`，**WHEN** `load`，**THEN** 返回 `{ ok:false, reason:"slice-future-version", slice, stored:3, registered:2, raw }`。
@@ -525,17 +547,23 @@ The roundtrip_coverage formula is defined as:
 22. **GIVEN** `slices = { b: new Boss() }`（方法在原型上），**WHEN** `roundTrip`，**THEN** `{ ok:false, side:"prototype" }`——这是 `structuredClone` **和** `toEqual` 都会放过的路径。
 23. **GIVEN** 含 `BigInt` 或循环引用的状态，**WHEN** `roundTrip`，**THEN** 不抛，返回 `{ ok:false, side:"json", error }`；**AND** `codec.encode` 返回 `{ ok:false, reason:"unserializable" }`。
 24. **GIVEN** 合法纯状态（数字/字符串/布尔/数组/普通对象），**WHEN** `roundTrip`，**THEN** `ok:true`。
-25. **GIVEN** `freshState` 与每个注册片的 `make()`、以及每个已登记迁移的 `output`，**WHEN** `roundTrip`，**THEN** `ok:true`（这条才是 C-5 真正承诺的保证）。
+25. **GIVEN** `freshState()` 与**每个注册片**的 `make()`、**每个信封迁移** `ENVELOPE_MIGRATIONS[v](validFile(v))`（v ∈ [1, CURRENT)）、以及**每个片迁移** `def.migrate[f]` 的输出，**WHEN** `roundTrip(...)`，**THEN** 均 `ok:true`。**非空性守卫是这条的一半**：先断言 `registeredKeys(realRegistry).length === 8`、`Object.keys(ENVELOPE_MIGRATIONS).length === CURRENT - 1`——否则在 3 行 stub 上这条会**空真通过**（`codec.test.ts:429` 的现状）（2026-12-29 修正，QA 评审）。
 
 ### 容量（F2）
 
-26. **GIVEN** 由真实注册表 + 60 件实物形状 `{baseId, rarity, ilvl, affixSeed}` 构造的 `slices`，**WHEN** `codec.encode(...).bytes.length / QUOTA_CHARS`，**THEN** `< 0.01`（实测 0.084%，余量 ~12×）。（系统 3 定义最终物品形状后重跑。）
+26. **GIVEN** 由真实注册表 + 60 件实物形状 `{baseId, rarity, ilvl, affixSeed, spec?}` 构造的 `slices`（**`spec` 两形态都测：全 `spec:null` 与全已指定**），**WHEN** `const r = codec.encode(...); if (!r.ok) throw; r.bytes.length / QUOTA_CHARS`，**THEN** `< 0.01`（**最坏形态 0.147%，门限余量 6.8×**，不是旧稿说的 12×——那个数用 0.084% 算的）。**门限 1% 是防漂移的下限，不是目标**：目标值是 `< 0.002`（≤10,486 码元，约 2.3× 实测值），能抓住 2× 回归。（系统 3 定稿后重跑；2026-12-29 修正，评审 R-1 + QA 评审。）
 27. **GIVEN** `bagSize = 0`，**WHEN** 计算配额比，**THEN** 比值 `> 0` 且 `< 0.001`（实测 0.0054%，全注册表固定开销 282 码元）。
 
 ### 跨系统契约（与 20 save-persistence）
 
-28. **GIVEN** `FailureReason` 联合类型，**WHEN** 写一个穷尽 `switch` 的 stub 消费者，**THEN** 每个成员都可访问 `raw`；`slice-migration-failed`/`slice-future-version`/`slice-malformed` 可访问 `slice`；`unknown-schema-version` 可访问 `stored`/`current`——**无需**知道迁移实现（用 `expectTypeOf`/编译期检查）。
-29. **GIVEN** 一个 `FakeStore`（内存 `{getItem,setItem}`）与一份 JSON 安全的 `slices`，**WHEN** `decode(store.getItem("k"))`（其中 `store.setItem("k", encode(slices, meta).bytes)`），**THEN** `result.state` 深等于原 `slices`（`toEqual`，非引用相等）。**不碰真 `localStorage`。**
+28. **GIVEN** `FailureReason` 联合类型，**WHEN** 写一个穷尽 `switch` 的 stub 消费者，**THEN** 每个成员都可访问 `raw`；`slice-migration-failed`/`slice-future-version`/`slice-malformed` 可访问 `slice`；`unknown-schema-version` 可访问 `stored`/`current`——**无需**知道迁移实现。**这是编译期类型测试，不是 Vitest 运行时测试**：`expectTypeOf` 在 `vitest run` 里是运行时 no-op，`test:unit` 不做类型检查。它由 `yarn test:typecheck`（`tsc --noEmit -p tsconfig.test.json`）的门禁覆盖，必须**具名登记**为该命令的检查项（2026-12-29 修正，QA 评审）。
+29. **GIVEN** 一个 `FakeStore`（内存 `{getItem,setItem}`）与一份 JSON 安全的 `slices` 及五字段 `meta`，**WHEN** `store.setItem("k", r.bytes)`（`r = codec.encode(slices, meta); if (!r.ok) throw`）后 `codec.load(store.getItem("k"))`（**API 是 `load`，本代码不存在 `decode`**），**THEN** `result.ok === true` **且** `result.state` 深等于原 `slices`（`toEqual`，非引用相等）。**不碰真 `localStorage`。**（2026-12-29 修正，评审 B-2 + QA 评审。）
+
+### 管道顺序与链完整性（C-3，2026-12-29 补）
+
+30. **GIVEN** 一份**同时** `schemaVersion = 7`（> `CURRENT = 3`）**且** `slices` 是数组（形状畸形）的字节 `R`，**WHEN** `codec.load(R)`，**THEN** 返回 `{ ok:false, reason:"unknown-schema-version", stored:7, current:3, raw:R }`——**不是** `malformed-envelope`。版本裁决（阶段 2）早于形状校验（阶段 4/5），玩家必须看到"请更新"而不是"存档损坏"（Edge Cases 早写了这条规则，但旧稿没有 AC 测它）。
+31. **GIVEN** `CURRENT = 3` 且 `ENVELOPE_MIGRATIONS` 缺 `2→3`（只有 `1→2`），**WHEN** `load` 一份 `schemaVersion:1` 的字节，**THEN** 返回 `{ ok:false, reason:"migration-chain-incomplete", from:2, to:3, raw }`，且 `1→2` 已经跑过（链在洞处停，不跳过）。**这是 C-3 完整性不变量的真正测试**——它按读档路径测，不是按模块加载断言（B-9）。
+32. **GIVEN** `CURRENT = 3` 且 `createRegistry` 收到一个 `migrate` 键为 `0` 的行，**WHEN** 调用 `createRegistry`，**THEN** 返回 `{ ok:false, reason:"invalid-migration-key" }`——覆盖 Edge Cases 列出的三种注册表拒绝里的这条（旧稿只有 AC18 测 `duplicate-slice-key`）。
 
 ### 未覆盖项（诚实记录）
 
@@ -547,7 +575,7 @@ The roundtrip_coverage formula is defined as:
 | # | 问题 | 影响 | 归属 | 何时解决 |
 |---|---|---|---|---|
 | 1 | **迁移链永不过期，但链究竟会多长没人知道。** `CURRENT = 3`。若一年 4 版，三年后 `CURRENT ≈ 15`。**真正的问题不是速度，是维护成本**：每版维护所有旧 `migrate` 与其测试。 | 解法是**压缩迁移**（保留每个 `from` 入口点），不是丢弃旧存档；压缩会失去逐版本可测试性，需换成对压缩边界的属性测试。 | 本系统 | **当版本数超过 10 时**重估。不是 Stage A 的问题。 |
-| 2 | **`item_bytes = 68` 与 `Σ_其它片 = 282` 是 2026-11-24 用当前实现实测的**，物品形状取概念已选的 `{baseId, rarity, ilvl, affixSeed}`，注册表是 8 个空片的重建（不是真实片内容）。真实片内容（装备 8 槽、宝箱队列、进度历史）会更占空间。 | `save_quota_ratio` 的两个输入都会变；当前结论（<1%）在 12× 余量下对中等偏差稳健，但对"某片无界"不稳健。 | 系统 3 定稿后 | 系统 3 的 GDD 写完后用真实 `sample()` 重算 AC 26。 |
+| 2 | **`item_bytes` 与 `Σ_其它片 = 282` 是 2026-11-24 用当前实现实测的**，物品形状取 `{baseId, rarity, ilvl, affixSeed, spec?}`，注册表是 8 个空片的重建（不是真实片内容）。**2026-12-29：`spec` 已补进 F2 的变量表**（68 / 74 / 124 三形态，系统 19 实测），但 F2 的 `Σ_其它片 = 282` 仍是空片重建值——真实片内容（装备 8 槽、宝箱队列、进度历史）会更占空间。 | `save_quota_ratio` 的两个输入都会变；当前结论（最坏 0.147%，<1% 门限）在 6.8× 余量下对中等偏差稳健，但对"某片无界"不稳健。 | 系统 3 定稿后 | 系统 3 的 GDD 写完后用真实 `sample()` 重算 AC 26。 |
 | 3 | **两条标签页并发没有可自动化的验证方式**（见 AC 未覆盖项）。 | 旧版本覆盖新版本数据的路径**未被测试保护**。 | 本系统 + 系统 20 | 需要 Playwright 双 page，属于 Stage B。 |
 | 4 | **`meta.gameBuild` 的用途未定。** 目前只写不读。 | 若从不读取，它是死字段；若读取，需要"构建不匹配"处理规则。 | 本系统 | 写系统 20 或 32 时决定。 |
 | 5 | ~~注册表校验失败的表现未定义~~ **已定 2026-11-24：`createRegistry` 返回 `{ok:false, reason:"duplicate-slice-key"}`，由 `src/main.ts` 渲染可见诊断。** 模块加载抛异常会黑屏且无法从 `main.ts` 捕获，因此放弃。 | — | 本系统 | 已关闭。 |

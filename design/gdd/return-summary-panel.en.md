@@ -532,11 +532,11 @@ Displayed as "**unkillable**" or "**cannot be killed**", **never `Infinity`**.
 
 **Why not roll back**: rollback would make already-"seen" items disappear, violating Pillar 1. **Why not make them up next time**: you can — the unopened chests remain in the queue and **open together at the next absence's end** (E1's "old chests are the player's too").
 
-**E7 — The queue is full at 30 chests while the absence is far over 18 h.**
+**E7 — The absence is clamped to 6 h; a normal morning never reaches the cap.**
 
-System 11's `CHEST_CAP = 30` saturates at 18 h. **24 h / 72 h / 168 h absences all show 30 chests, all with a 6,000 ms sequence.**
+System 20 clamps the absence to `IDLE_GAIN_CAP_SEC = 21600` (6 h, D-3) before handing it to 18, so **the maximum `n` on the normal path is 10** (21,600 / 2,160 = exactly 10). `CHEST_CAP = 30` is only reached on **abnormal input** (bypassing 20's clamp); there the panel shows the queue's real length and does not explain "why there aren't more".
 
-**This is intentional** (concept 511: "it stops growing after 18 hours ... deliberately"). **The panel does not explain this** — explaining "why there aren't more" would turn a design decision into a lecture. **But the stop or output row naturally shows the real duration** (essence, floor), so the player can see for themselves that "longer gives no more chests".
+> **After D-3 the "18 h saturation" case is unreachable, and the old draft's worked example for it was fabricated.** `30` is a **structural upper bound** (guards integer overflow), not a design saturation point (concept line 169, corrected 2026-12-25): 24 h / 72 h / 168 h absences are all clamped to 6 h by 20 and yield the same as 6 h. **The panel does not explain this** — explaining "why there aren't more" would turn a design decision into a lecture; **the stop or output row naturally shows the real duration** (essence, floor).
 
 **E8 — Two chests accumulate in the same second (very short absence + boundary alignment).**
 
@@ -554,9 +554,9 @@ Next boot: `chests.queue` holds the **unopened part** → screen 1 shows again (
 
 **E10 — `floorsAdvanced = 0` but there are chests.**
 
-An 8 h absence where the team is already `stalled` (E12 in 18): the floor does not move, but chests accumulate normally (11 R1 is independent of team position).
+A 6 h absence where the team is already `stalled` (16's `isStalled`): the floor does not move, and **chests do not accumulate either** (11's N-C: `dueCount = 0`, the 2026-12-25 ruling superseding the 2026-12-04 "keep accumulating"). **Chests accumulated before the stall are not lost** and open as usual (11 R2/R5).
 
-**Handling**: display "Floor N. Stuck." + "7 chests" normally. **The two pieces do not contradict** — the road stopped, time did not. **This is Pillar 2's "stop only where you must be present" expressed exactly.**
+**Handling**: display "Floor N. Stuck." + "M chests accumulated before the stall" (M = queue length at the stall) normally. **The two pieces do not contradict** — the road stopped, and new chests stopped, but existing stock is not deducted. **That is the reading under which Pillar 2 and Pillar 6 both hold**: what stops is "time buys new shapes", not "items already held".
 
 **E11 — The player turns "auto-open chests" off in settings.**
 
@@ -874,7 +874,7 @@ Concept line 69: "set auto-open to get a longer return sequence" — **self-cont
 40. **GIVEN** `outcome = null`, **WHEN** booting, **THEN** do not enter the panel; **do not show** "advanced 0 floors". 〔Unit〕(E4 / OQ7)
 41. **GIVEN** `failedAxes = null` but `stopReason = 'boss-lost'`, **WHEN** rendered, **THEN** no diagnosis row, console logs an error. 〔Unit〕(E3)
 42. **GIVEN** `stopReason = 'floor-cap'`, **WHEN** rendered, **THEN** the cleared sentence is shown, and the button still appears ("Open" when the queue is non-empty, otherwise "Close"). 〔Unit〕
-43. **GIVEN** a 24 h absence (inject `absenceSec = 86400`, do not read the wall clock), **WHEN** rendered, **THEN** 30 chests (11's cap) are shown, **without explaining** "why no more". 〔Integration〕(E7)
+43. **GIVEN** a 24 h absence (inject `absenceSec = 86400`, do not read the wall clock), **WHEN** rendered, **THEN** 20 has clamped it to 6 h, so `chests.queue.length ≤ 10` — **assert `n ≤ 10` (not 30)** — **without explaining** "why no more"; **GIVEN** a direct injection bypassing 20 gives `n = 30`, **THEN** 30 chests are shown, still unexplained. 〔Integration〕(E7)
 
 ### Blocked criteria (not counted toward the delivery gate until the prerequisite is met)
 

@@ -933,9 +933,9 @@ constants:
       - design/gdd/systems-index.md   # system 25 row
     value: 800
     unit: "CSS px"
-    notes: "Owner system 25. Desktop/phone divide. RAISED 768 -> 800 on 2026-12-24: at 768 the joint invariant below was an EQUALITY with zero margin, so any padding, any classic scrollbar, or any single knob move made pair unreachable exactly at the breakpoint. 800 buys 32 px of margin. THE PROJECT HAS ONE BREAKPOINT: system 21's UX spec (design/ux/return-summary.md:208,341) still hardcodes 768 and MUST move to this constant (vue-panels X15) - two breakpoints would leave a 768-799 px window that is 'desktop' to the return summary and 'phone' to the panels. JOINT CONSTRAINT (no independent safe range): BREAKPOINT_PX - 2*OVERLAY_PAD_PX - SCROLLBAR_PX >= 2*PAIR_MIN_COLUMN_PX + GUTTER_PX. Today 800 - 0 - 0 >= 768, margin 32. Asserted at config load, not just in the GDD (AC-12). NOTE raising it adds slack; lowering it removes slack - an earlier GDD draft claimed the opposite."
+    notes: "Owner system 25. Desktop/phone divide. RAISED 768 -> 800 on 2026-12-24: at 768 the joint invariant below was an EQUALITY with zero margin, so any padding, any classic scrollbar, or any single knob move made pair unreachable exactly at the breakpoint. 800 buys 32 px of margin. THE PROJECT HAS ONE BREAKPOINT: system 21's UX spec (design/ux/return-summary.md:208,341) moved from 768 to 800 on 2026-12-29 (vue-panels X15 closed) - two breakpoints would have left a 768-799 px window that is 'desktop' to the return summary and 'phone' to the panels. JOINT CONSTRAINT (no independent safe range): BREAKPOINT_PX - 2*OVERLAY_PAD_PX - SCROLLBAR_PX >= 2*PAIR_MIN_COLUMN_PX + GUTTER_PX. Today 800 - 0 - 0 >= 768, margin 32. Asserted at config load, not just in the GDD (AC-12). NOTE raising it adds slack; lowering it removes slack - an earlier GDD draft claimed the opposite."
     added: 2026-12-21
-    revised: "2026-12-24"
+    revised: "2026-12-29 X15 closed - 21's UX spec adopted 800"
 
   - name: GUTTER_PX
     status: active

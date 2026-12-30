@@ -375,7 +375,7 @@ roomsDoneAtExpiry   = max k ∈ [0, ROOM_COUNT] such that roomTimeSec(k) ≤ rem
 | `ROOM_S` | int | 110 | 系统 10 | 每房间行走秒 |
 | `ENCOUNTER_COUNT` | int | 10 | 系统 10 | 每层遭遇数；**插在房间 2/4/…/20**（10 第 69 行） |
 | `battles[i].tMs` | int | 0 – 60,000 | 系统 6 | 第 i 场耗时；上限 = `TIMEOUT_SEC × 1000` |
-| `elapsedSeconds` | int | 0 – 604800 | 调用方 | 缺席整秒 |
+| `elapsedSeconds` | int | 0 – 21600 | 调用方 | 缺席整秒，**调用方已钳到 `IDLE_GAIN_CAP_SEC`**（E13 / 20 的 R5）；超过 21600 只可能来自绕过 20 的调用，本系统仍按 F4 上界安全结束 |
 | `floorTimeSec` | int | **2,210 – 2,800** | calculated | 单层耗时 |
 | `roomTimeSec` | int | 0 – 2,740 | calculated | **到达 `roomsDone = k`** 的累计秒（含已走过的房间 2…k−1 的遭遇） |
 | `roomsDoneAtExpiry` | int | 0 – 20 | calculated | 时间用尽时的房间进度 |
@@ -939,7 +939,7 @@ accumulateChests(chests, cursor, dueCount) -> { chests', cursor' }
 1. **GIVEN** 同一 `(state, elapsedSeconds, tuning)`，**WHEN** 连续调用 `simulate` 两次，**THEN** 两次的 `state'`、`outcome` 与 `diagnoses` 深度相等（不依赖在线循环即可验证纯度这一半）。**与在线循环逐位相同**这一半单列 AC55。〔Unit〕〔Replay〕
 2. **GIVEN** 系统 18 的完整实现，**WHEN** 静态检查其源码，**THEN** 不含 `Math.random`、`Date.now`、`performance.now`、`new Date`。〔Static〕
 3. **GIVEN** 一次 8 h 缺席，**WHEN** 在 Node 与浏览器各跑一次，**THEN** `state'` 与 `outcome` 逐位相同（无平台依赖）。〔Unit〕
-4. **GIVEN** 一次 8 h 缺席，**WHEN** 拆成两次 4 h 缺席（**拆点在 `CHEST_INTERVAL_S = 2160` 的整倍数上**，或调用方串接了未满箱的秒余（X18），且第一次**没有**耗尽 `checksThisAbsence`，且 `submittedBuild` 在两次之间不变）调用，**THEN** 最终 `floor`、`cleared`、`consecutiveBossLosses`、`rng.cursor` 与一次 8 h 相同。**`checksThisAbsence` 除外**（16 按缺席清零）。**两个不适用的边界**：(a) 第一次耗尽了 `checksThisAbsence`（OQ1）；(b) 拆点不在 2160 整倍数上且未串接箱余——`floor(14400/2160)` 两次 = 12 箱 vs 一次 8 h 的 13 箱，`cursor` 必然不等（2026-12-12 复算）。〔Integration〕〔Replay〕
+4. **GIVEN** 一次 6 h 缺席（`elapsedSeconds = 21600`，D-3 后的真实上界），**WHEN** 拆成两次 3 h 缺席（**拆点在 `CHEST_INTERVAL_S = 2160` 的整倍数上**，或调用方串接了未满箱的秒余（X18），且第一次**没有**耗尽 `checksThisAbsence`，且 `submittedBuild` 在两次之间不变）调用，**THEN** 最终 `floor`、`cleared`、`consecutiveBossLosses`、`rng.cursor` 与一次 6 h 相同。**`checksThisAbsence` 除外**（16 按缺席清零）。**两个不适用的边界**：(a) 第一次耗尽了 `checksThisAbsence`（OQ1）；(b) 拆点不在 2160 整倍数上且未串接箱余——`floor(10800/2160)` 两次 = 8 箱 vs 一次 6 h 的 10 箱，`cursor` 必然不等。**D-3 之后旧稿的「一次 8 h / 两次 4 h」不再成立**：20 把一次 8 h 钳到 6 h（模拟 21,600 s），两次 4 h 却各模拟 14,400 s（合计 28,800 s），世界时间不等，必然产出不同（AC55 的注记）。拆一半必须拆的是**钳制后的时长**。〔Integration〕〔Replay〕
 
 ### Group B — C-3 调用顺序
 
@@ -982,7 +982,7 @@ accumulateChests(chests, cursor, dueCount) -> { chests', cursor' }
 
 27. **GIVEN** `elapsedSeconds = 0`，**WHEN** 模拟，**THEN** 零 tick、零推进、`outcome.elapsedUsed = 0`，且 `resetAbsence` **零次调用**（E1）。〔Unit〕
 28. **GIVEN** `elapsedSeconds = -1`，**WHEN** 模拟，**THEN** 抛 `TypeError('absence-seconds-negative')`。〔Unit〕
-29. **GIVEN** `elapsedSeconds = 604800`（168 h）、第 1 层，**WHEN** 模拟，**THEN** `elapsedUsed ≤ (FLOOR_COUNT − floor + 1) × (ROOM_COUNT×ROOM_S + ENCOUNTER_COUNT×TIMEOUT_SEC)`（F4 的**公式**，不随缺席时长增长）：`TIMEOUT_SEC = 60` → 42,000；`TIMEOUT_SEC = 120` → 51,000。**断言公式，不断言 42,000 这个常数**（2026-12-12 修正：`TIMEOUT_SEC` 是 data file，安全范围 20–120，42,000 只在 60 时成立）。〔Unit〕
+29. **GIVEN** `elapsedSeconds = 604800`（**超出契约的防御性输入**：20 已钳到 21600，见 E13）、第 1 层，**WHEN** 模拟，**THEN** `elapsedUsed ≤ (FLOOR_COUNT − floor + 1) × (ROOM_COUNT×ROOM_S + ENCOUNTER_COUNT×TIMEOUT_SEC)`（F4 的**公式**，不随缺席时长增长）：`TIMEOUT_SEC = 60` → 42,000；`TIMEOUT_SEC = 120` → 51,000。**断言公式，不断言 42,000 这个常数**（2026-12-12 修正：`TIMEOUT_SEC` 是 data file，安全范围 20–120，42,000 只在 60 时成立）。〔Unit〕
 30. **GIVEN** 168 h 缺席，**WHEN** 在**指定的目标硬件**上计时（桌面 Chrome 中端机：约 4 核 / 8 GB；低端 Android：约 2 核 / 3 GB），**THEN** `simulate` 在桌面 **< 100 ms**、低端移动 **< 450 ms** 内返回。**这是 advisory 性能目标，不是 offline 逻辑的通过门槛**；若低端超过 450 ms，由 20 的启动路径决定是否异步（X12）。**硬件型号必须写进测试记录**，否则 AC 不可复现。〔Advisory〕
 31. **GIVEN** 每次缺席开始，**WHEN** 记录调用，**THEN** `resetAbsence` 恰被调用一次，且在第一个推进之前（`elapsedSeconds > 0` 时）。〔Integration〕
 
@@ -1030,7 +1030,7 @@ accumulateChests(chests, cursor, dueCount) -> { chests', cursor' }
 
 **OQ1 — 分次缺席与一次缺席的等价性，AC4 声称成立但未验证。**
 
-AC4 说「两次 4 h = 一次 8 h」。但 `resetAbsence` 在第二次缺席开始时把 `checksThisAbsence = 0`（16 的 AC31）——所以两次 4 h 的缺席**多了一次检验预算**。若 8 h 里本来用完了 3 次检验，分次后会变成 6 次。
+AC4 说「两次 3 h = 一次 6 h」（D-3 后；旧「两次 4 h = 一次 8 h」作废，因为 20 把一次 8 h 钳到 6 h）。但 `resetAbsence` 在第二次缺席开始时把 `checksThisAbsence = 0`（16 的 AC31）——所以两次 3 h 的缺席**多了一次检验预算**。若 6 h 里本来用完了 3 次检验，分次后会变成 6 次。
 
 **这不是本系统能决定的**：它是「缺席边界由玩家会话定义」的直接后果。**处置建议**：AC4 应缩窄为「在 `checksThisAbsence` 未耗尽的前提下成立」。**待 16 的 OQ1 结论**（`N = 3` 在 MVP 无效）一起处理。
 

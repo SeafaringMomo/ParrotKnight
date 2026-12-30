@@ -4,7 +4,7 @@
 > **Author**: parakeet + Claude Code (design-system)
 > **Last Updated**: 2026-12-07
 > **Last Verified**: 2026-12-07
-> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-07** — Phase 5 run in-session. Pillar 5 is served by R1: a two-parameter signature with no `rng` means "the wall is independent of randomness" is enforced by the compiler rather than by every implementer remembering not to use it. Pillar 4 is served by R5: each leg reports `actual` and `threshold`, so "your loadout was wrong" becomes a readable sentence rather than a boolean — and F5's refusal to short-circuit is what keeps the diagnosis honest (a leg the player has headroom on is still shown). Anti-pillars hold: no recommendation of what to change, no rewriting the player's judgement. **The CONCERNS are X1/OQ1 and OQ2.** X1: system 4's own 161-point build table lists `hybrid 44/34/9/58` as passing Boss 15, but F6's formula gives `taken 585` against `maxHp 580` — it fails by 5. OQ2: system 4's 11,329-build three-wall sweep was computed on the single-source model and does not include the companion, whose damage system 14 just raised to 43% of output. **Both attack Pillar 4 condition 2's evidence chain, and neither is this system's to fix.**
+> **Creative Director Review (CD-GDD-ALIGN)**: **CONCERNS 2026-12-07** — Phase 5 run in-session. Pillar 5 is served by R1: a two-parameter signature with no `rng` means "the wall is independent of randomness" is enforced by the compiler rather than by every implementer remembering not to use it. Pillar 4 is served by R5: each leg reports `actual` and `threshold`, so "your loadout was wrong" becomes a readable sentence rather than a boolean — and F5's refusal to short-circuit is what keeps the diagnosis honest (a leg the player has headroom on is still shown). Anti-pillars hold: no recommendation of what to change, no rewriting the player's judgement. **The CONCERNS are X1/OQ1 and OQ2.** X1 (RESOLVED 2026-12-29): the "585/580" reading was this system's own truncation bug — `44/34/9/58` dropped the VIT dimension. Read as the 5-tuple `44/34/9/16/58` (RES 9, VIT 16, HP 58), `hybrid` PASSES Boss 15 at 540/580, matching system 4's table. There is no contradiction. OQ2: system 4's 11,329-build three-wall sweep was computed on the single-source model and does not include the companion, whose damage system 14 just raised to 43% of output. **OQ2 still attacks Pillar 4 condition 2's evidence chain and is not this system's to fix; X1 is now closed.**
 > **Implements Pillar**: Pillar 5「Boss 是考试，考的是你的配装」——本系统是那张考卷的判分机：纯函数、无随机、用玩家上次提交的配装判生死；Pillar 4「你的配装是答案」——它把「配装对了」变成逐条可读的通过/失败，而不是一个布尔值
 
 ## Summary
@@ -41,7 +41,7 @@ netSwingPermille = playerDamage × 1000 − healPerSec × playerPeriodMs
 
 **所以墙的现有数值基本不用改**，只是补上它表达不了的两件事：随从与姿态。差异集中在 `sustain`（4%），原因是时间线的伤害在时间上不均匀（玩家和随从的节拍不同频），而 `netSwingPermille` 是把它摊平成一个平均值。
 
-> **一个必须现在讲清的发现：系统 4 的 161 点配装表里 `hybrid` 那一行，按 F6 自己的公式算不过。** `hybrid 44/34/9/58` 打 Boss 15：`taken(40 s) = 15×19 + 15×20 = 585` vs `maxHp = 580`，**差 5 点，判败**。但系统 4 的表格把它列为「过」。我的时间线模型复算得出同一个 585/580（F6 单源净 TTK 21.5 s，时间线含随从 16.5 s；两者都短于 40 s 窗口，所以存活腿的累计伤害按整场 40 s 算，不受 TTK 影响）。
+> **W-4 已关闭（2026-12-29）：`585/580` 是本系统自己的截断错误，不是与系统 4 的矛盾。** `44/34/9/58` 漏掉了 VIT 一位——系统 4 的表头是五元组「POW/SPD/RES/VIT/HP」，正确读法是 `44/34/9/16/58`（RES 9、VIT 16、HP 58）。按五元组复算：`effArmor 9`、`DR 152`、`hitTaken 17`、腐蚀后 19，`taken(40 s) = 15×17 + 15×19 = 540 < 580` → **过**，与系统 4 的表一致。系统 17 的复审日志（2026-12-11）早已判明这是 VIT 截断误读。
 >
 > **这不是本系统引入的差异——是系统 4 表格里的一个算术错误或一个没写清的假设**（可能原本想算 `RES`，但 F6 不读 `RES`）。记录为 OQ1 / X1，**没有擅自改系统 4 的表格**。
 
@@ -467,18 +467,18 @@ takenUntil(ms) = pre × localHit + post × localHitCorroded
 
 **Output Range:** `actual = takenUntil(window)` ≥ 0；`threshold = maxHp`。
 
-**Example:** `hybrid 44/34/9/58` 打 Boss 15，窗口 40 s（`dual` 取超时）：
+**Example:** `hybrid 44/34/9/16/58` 打 Boss 15，窗口 40 s（`dual` 取超时）：
 
 ```
-effArmor = floor(9 × (1000 − 400) / 1000) = 5
-DRpermille = min(750, floor(1000 × 5 / (5 + 50))) = 90
-hitTaken = max(1, ceil(20 × (1000 − 90) / 1000)) = ceil(18.2) = 19
-腐蚀后：effArmor 5/2 = 2 → DR 38 → hitTakenCorroded = ceil(20 × 962/1000) = 20
+effArmor = floor(16 × (1000 − 400) / 1000) = 9
+DRpermille = min(750, floor(1000 × 9 / (9 + 50))) = 152
+hitTaken = max(1, ceil(20 × (1000 − 152) / 1000)) = ceil(16.96) = 17
+腐蚀后：effArmor 9/2 = 4 → DR 75 → hitTakenCorroded = ceil(20 × 925/1000) = 19
 ```
 
-**精确复算（已在 Python 中核对）：** `taken(40 s) = 15 × 19 + 15 × 20 = 585`，`maxHp = 58 × 10 = 580`，**585 ≥ 580 → 败**。
+**精确复算（已在 Python 中核对，2026-12-29）：** `taken(40 s) = 15 × 17 + 15 × 19 = 540`，`maxHp = 58 × 10 = 580`，**540 < 580 → 过**。
 
-**这复现了系统 4 表格里 `hybrid` 那一行的矛盾**（概览已记录）：系统 4 的表把它列为「过」，但按 F6 自己的公式（以及本系统的时间线）它差 5 点。**本系统按 `585 < 580` 为假处理，即判败。**
+**这与系统 4 的表一致**：`hybrid` 过 Boss 15。旧的「差 5 点」来自把 RES 当成 VIT 的四元组截断（W-4，2026-12-29 关闭）。
 
 **Boundaries:**
 
@@ -665,7 +665,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 |---|---|---|
 | 系统 4 F6 单源 vs 本系统时间线（1,500 组判定 = 500 配装 × 3 墙） | B5 100% / B10 96% / B15 99% | ✅ 墙的数值不需要改 |
 | `COMPANION_DAMAGE = 3`（系统 6 旧临时值） | 姿态决定性仍是 20%/2%/7%，但 B10 的 `heal` 腿会更容易失败 | ⚠ 未重测，见 OQ3 |
-| `hybrid 44/34/9/58 @ B15` | 585 / 580 → **败** | ⚠ 与系统 4 表格矛盾，见 OQ1 |
+| `hybrid 44/34/9/16/58 @ B15` | 540 / 580 → **过** | ✅ 与系统 4 表格一致（W-4 已关闭） |
 
 
 ## Visual/Audio Requirements
@@ -712,7 +712,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 | # | 文档 | 改动 | 状态 |
 |---|---|---|---|
-| **X1** | `floor-and-boss-definitions.md` F6 的 161 点配装表 | `hybrid 44/34/9/58` 标为「过」，按 F6 自己算得 `585 / 580` → **败**。需要重跑该表并修正，或说明 `RES` 为何未参与 | ❌ **未落**，见 OQ1 |
+| **X1** | `floor-and-boss-definitions.md` F6 的 161 点配装表 | **✅ 已关闭（2026-12-29）**：不是表错，是本系统截断了五元组。`44/34/9/16/58` 复算 540/580 → 过，与表一致 | ✅ 已闭合 |
 | **X2** | `state-envelope-and-migrations.md` lines 115 / 125 | `submittedBuild` 的三块归属：`block` ← 8、`points` ← 12、`stance` ← 14。**本系统只读，不写**；系统 14 的 X1 已提同样的修改 | ❌ **未落** |
 | **X3** | `equipment-and-statblock.md` 的下游表 | 应把 **15 boss-build-check** 列为下游（它定义了 `submittedBuild` 的冻结语义，本系统是消费者）。系统 8 的 X2 只讨论了类型归属，没讨论谁读 | ❌ **未落** |
 | **X4** | `combat-resolution.md` 第 542 行 | 「不列 15」的结论要**保留**（两者确实并列），但需补一句：**系统 15 是唯一把系统 6 的时间线模型用到墙上的地方**，所以系统 6 的 `dealt` / `taken` 改动会影响墙，必须通知系统 15 | ❌ **未落** |
@@ -790,8 +790,8 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 | # | 断言 | 验证方式 |
 |---|---|---|
-| **AC18** | `hybrid 44/34/9/58 @ B15`：`effArmor 5`, `DR 90`, `hitTaken 19`, 腐蚀后 `hitTaken 20` | 字面 |
-| **AC19** | 同上：`taken(40 s) = 15×19 + 15×20 = 585`, `maxHp = 580` → **判败** | 字面 |
+| **AC18** | `hybrid 44/34/9/16/58 @ B15`：`effArmor 9`, `DR 152`, `hitTaken 17`, 腐蚀后 `hitTaken 19` | 字面 |
+| **AC19** | 同上：`taken(40 s) = 15×17 + 15×19 = 540`, `maxHp = 580` → **通过**（系统 4 的表正确；旧的 585/580 是四元组截断，见 W-4） | 字面 |
 | **AC20** | `guard`, `hitTaken 1` → `localHit = max(1, ceil(0.6)) = 1` | 边界（系统 14 E1） |
 | **AC21** | `dual` 墙 `window < 20000 ms` → 全部按未腐蚀算（分段自然退化） | 边界（E9） |
 | **AC21b** | `sustain` 墙 `killable = false` → `survival` 窗口退回 `resolveTimeoutMs`，**不是 0** | 边界（E11） |
@@ -841,7 +841,7 @@ legsFor('dual')      = ['heal', 'ttk', 'survival']
 
 | # | 问题 | 阻塞 | 何时可答 |
 |---|---|---|---|
-| **OQ1** | **系统 4 的 161 点配装表里 `hybrid` 那一行是否算错？** 按 F6 自己的公式得 `585 / 580` 判败，表里写「过」。若表错，是表要改；若表对，说明 F6 有一个没写清的假设（例如 `RES` 本该参与）。**在它澄清之前，系统 4 的「三墙互斥」证据有一个已知的算术缺口。** | 系统 4 的证据链 | 系统 4 复审时（**高优先**） |
+| **OQ1** | ~~系统 4 的 `hybrid` 行是否算错~~ **✅ 已关闭 2026-12-29（W-4）**：不是算术错误，是本系统把五元组 `44/34/9/16/58` 截断成四元组 `44/34/9/58`，把 RES 当成了 VIT。按五元组复算 540/580 → 过，与系统 4 的表一致。 | — | ✅ 已closed |
 | **OQ2** | **系统 4 的 F6 三墙穷举（11,329 配装）是否算进了随从？** 系统 14 的 X3/OQ1 已提出同一个问题：`COMPANION_DAMAGE = 10` 让玩家 DPS 涨 74%。本系统用时间线模型，但**穷举结论本身是在旧模型上得出的**。是否需要按新模型重跑？ | Pillar 4 条 2 的证据 | 系统 4 复审时（**高优先**） |
 | **OQ3** | **姿态只在 20% / 2% / 7% 的配装上改变判定结果（B10 只有 2%）。** 这意味着「每个 Boss 正确姿态不同」在数值上很弱。是本系统的证据太诚实，还是系统 4 的 B10 存活腿本来就无约束力（系统 14 已记录 B10 的明确缺陷：`glass` 无姿态也能过）？ | Pillar 5 的姿态判断面 | Stage A |
 | **OQ4** | **`TTK_SEARCH_CAP_PERMILLE = 2000` 是否够用？** 若某个合法配装的净 TTK 超过超时的 2 倍，它会被判成 `INFINITY`（打不死），而实际上只是慢。需要实测最慢的合法配装。 | E11 的正确性 | Stage A |

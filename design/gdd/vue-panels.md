@@ -445,12 +445,13 @@ truncation rule stated nowhere is a bug waiting for a zoom setting.
 **Why 800:** the breakpoint must be **at least** the side-by-side floor plus real
 margin (see F3's invariant). At 768 the margin was exactly zero. 800 buys 32 px.
 
-> **⚠ Cross-document obligation (X15).** System 21's UX spec uses **768**
-> (`design/ux/return-summary.md:208,341`). 25 raising to 800 means **21 must move
-> to 800 too**, or the project has two breakpoints and a 768–799 px window that is
-> "desktop" to the return summary and "phone" to the panels — exactly the defect
-> this section exists to prevent. `BREAKPOINT_PX` is one shared constant; 21 must
-> read it, not hardcode a number.
+> **✅ Cross-document obligation (X15) — CLOSED 2026-12-29.** System 21's UX spec
+> used **768** (`design/ux/return-summary.md:208,341`); it has been moved to
+> **800**, matching `BREAKPOINT_PX` (both `.md` and `.en.md`). 25 raising to 800
+> required this: otherwise the project would have two breakpoints and a 768–799 px
+> window that is "desktop" to the return summary and "phone" to the panels — exactly
+> the defect this section exists to prevent. `BREAKPOINT_PX` is one shared constant;
+> 21 reads it, never a hardcoded number.
 
 ### F3 — Side-by-side column width
 
@@ -636,7 +637,7 @@ applies in both directions).
 | **9** | Define how the **five** `FilterPreset` fields map to controls — not three | ⚠ 25 must render `minAttr` + `minValue` too |
 | **20** | Author the four failure message semantics; 25 does not write them | ✅ Present |
 | **16** | Expose `isBossFloor(floor)` to the UI (R9's trigger) | ✅ Present |
-| **21** | Move its breakpoint from 768 to `BREAKPOINT_PX` = 800 (X15) | ❌ **Owed** |
+| **21** | Move its breakpoint from 768 to `BREAKPOINT_PX` = 800 (X15) | ✅ **Done 2026-12-29** — `design/ux/return-summary.md:208,341` (+ `.en.md:204,332`) now read 800 |
 
 ### What 25 promises its upstreams
 
@@ -880,7 +881,7 @@ visually distinct within the equipment panel — not one row of a table.
 | **X12** | 17's diagnosis screen | **Nobody owns it** (17 disclaims it); OQ4 |
 | **X13** | 20's boot-failure screen | **No UX spec**; 25 renders the `failure-message` pattern |
 | **X14** | 30 audio-state-cues | **Undesigned**; the sliders and mute belong to it |
-| **X15** | **21's breakpoint** | 21 uses 768; 25 raises to 800 — **21 must adopt `BREAKPOINT_PX`** or the project has two breakpoints |
+| **X15** | **21's breakpoint** | 21 used 768; 25 raises to 800 — **21 must adopt `BREAKPOINT_PX`** or the project has two breakpoints. ✅ **Closed 2026-12-29**: `return-summary.md/.en.md` now read 800 |
 | **X16** | 14 / 19 / 9's missing exports | Five write paths have no function (R2, E3, "What 25 requires of its upstreams") |
 | **X17** | 13's second sink | `forgeSpec` (directed purchase) plus a preview — 25 owes both (OQ9) |
 | **X18** | `accessibility-requirements.md:87` | Falsely describes 25's panels as "read-only or single-control each"; corrected 2026-12-24 |

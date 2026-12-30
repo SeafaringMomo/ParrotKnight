@@ -404,7 +404,7 @@ roomsDoneAtExpiry   = max k ∈ [0, ROOM_COUNT] such that roomTimeSec(k) ≤ rem
 | `ROOM_S` | int | 110 | system 10 | walk seconds per room |
 | `ENCOUNTER_COUNT` | int | 10 | system 10 | encounters per floor; **at rooms 2/4/…/20** (10 line 69) |
 | `battles[i].tMs` | int | 0 – 60,000 | system 6 | i-th encounter duration; upper bound `TIMEOUT_SEC × 1000` |
-| `elapsedSeconds` | int | 0 – 604800 | caller | whole absence seconds |
+| `elapsedSeconds` | int | 0 – 21600 | caller | whole absence seconds, **already clamped to `IDLE_GAIN_CAP_SEC` by the caller** (E13 / 20's R5); a value above 21600 can only come from a call bypassing 20, and this system still terminates safely within F4's bound |
 | `floorTimeSec` | int | **2,210 – 2,800** | calculated | one floor's duration |
 | `roomTimeSec` | int | 0 – 2,740 | calculated | cumulative seconds to **reach `roomsDone = k`** (including encounters in rooms 2…k−1) |
 | `roomsDoneAtExpiry` | int | 0 – 20 | calculated | room progress when time runs out |
@@ -938,7 +938,7 @@ This is a **larger and recurring** Pillar 6 hole than X10. 21 calls `openChest �
 1. **GIVEN** the same `(state, elapsedSeconds, tuning)`, **WHEN** `simulate` is called twice consecutively, **THEN** the two `state'`, `outcome` and `diagnoses` are deeply equal (the purity half is verifiable without the online loop). **Bit-identical to the online loop** is a separate AC55.〔Unit〕〔Replay〕
 2. **GIVEN** a full implementation of system 18, **WHEN** its source is statically checked, **THEN** it contains no `Math.random`, `Date.now`, `performance.now`, `new Date`.〔Static〕
 3. **GIVEN** one 8 h absence, **WHEN** run once in Node and once in the browser, **THEN** `state'` and `outcome` are bit-identical (no platform deps).〔Unit〕
-4. **GIVEN** one 8 h absence, **WHEN** split into two 4 h absences (the split point on a whole multiple of `CHEST_INTERVAL_S = 2160`, or the caller carrying the sub-chest second remainder (X18); the first does **not** exhaust `checksThisAbsence`; `submittedBuild` unchanged between) called, **THEN** the final `floor`, `cleared`, `consecutiveBossLosses`, `rng.cursor` equal a single 8 h. **`checksThisAbsence` excluded** (16 zeroes per absence). **Two boundaries where it does not apply**: (a) the first exhausts `checksThisAbsence` (OQ1); (b) the split is not on a 2160 multiple and no remainder is carried — `floor(14400/2160)` twice = 12 chests vs 13 for one 8 h, so `cursor` cannot be equal (recomputed 2026-12-12).〔Integration〕〔Replay〕
+4. **GIVEN** one 6 h absence (`elapsedSeconds = 21600`, the real ceiling after D-3), **WHEN** split into two 3 h absences (the split point on a whole multiple of `CHEST_INTERVAL_S = 2160`, or the caller carrying the sub-chest second remainder (X18); the first does **not** exhaust `checksThisAbsence`; `submittedBuild` unchanged between) called, **THEN** the final `floor`, `cleared`, `consecutiveBossLosses`, `rng.cursor` equal a single 6 h. **`checksThisAbsence` excluded** (16 zeroes per absence). **Two boundaries where it does not apply**: (a) the first exhausts `checksThisAbsence` (OQ1); (b) the split is not on a 2160 multiple and no remainder is carried — `floor(10800/2160)` twice = 8 chests vs 10 for one 6 h, so `cursor` cannot be equal. **After D-3 the old "one 8 h / two 4 h" no longer holds**: 20 clamps one 8 h to 6 h (21,600 s simulated), while two 4 h absences each simulate 14,400 s (28,800 s total) — the world time differs, so they must differ (AC55's note). What is split must be the **clamped** duration.〔Integration〕〔Replay〕
 
 ### Group B — C-3 call order
 
@@ -981,7 +981,7 @@ This is a **larger and recurring** Pillar 6 hole than X10. 21 calls `openChest �
 
 27. **GIVEN** `elapsedSeconds = 0`, **WHEN** simulated, **THEN** zero ticks, zero advancement, `outcome.elapsedUsed = 0`, and `resetAbsence` called **zero** times (E1).〔Unit〕
 28. **GIVEN** `elapsedSeconds = -1`, **WHEN** simulated, **THEN** throws `TypeError('absence-seconds-negative')`.〔Unit〕
-29. **GIVEN** `elapsedSeconds = 604800` (168 h) from floor 1, **WHEN** simulated, **THEN** `elapsedUsed ≤ (FLOOR_COUNT − floor + 1) × (ROOM_COUNT×ROOM_S + ENCOUNTER_COUNT×TIMEOUT_SEC)` (F4's **formula**, not growing with absence length): `TIMEOUT_SEC = 60` → 42,000; `TIMEOUT_SEC = 120` → 51,000. **Assert the formula, not the constant 42,000** (2026-12-12: `TIMEOUT_SEC` is a data file with safe range 20–120, so 42,000 holds only at 60).〔Unit〕
+29. **GIVEN** `elapsedSeconds = 604800` (**a defensive input beyond the contract**: 20 clamps to 21600, see E13) from floor 1, **WHEN** simulated, **THEN** `elapsedUsed ≤ (FLOOR_COUNT − floor + 1) × (ROOM_COUNT×ROOM_S + ENCOUNTER_COUNT×TIMEOUT_SEC)` (F4's **formula**, not growing with absence length): `TIMEOUT_SEC = 60` → 42,000; `TIMEOUT_SEC = 120` → 51,000. **Assert the formula, not the constant 42,000** (2026-12-12: `TIMEOUT_SEC` is a data file with safe range 20–120, so 42,000 holds only at 60).〔Unit〕
 30. **GIVEN** a 168 h absence, **WHEN** timed on **the specified target hardware** (desktop Chrome mid-range: ~4 cores / 8 GB; low-end Android: ~2 cores / 3 GB), **THEN** `simulate` returns within desktop **< 100 ms**, low-end mobile **< 450 ms**. **This is an advisory performance target, not a pass gate for offline logic**; if low-end exceeds 450 ms, 20's boot path decides whether to go async (X12). **Hardware models must be in the test record**, else the AC is not reproducible.〔Advisory〕
 31. **GIVEN** each absence start, **WHEN** calls are recorded, **THEN** `resetAbsence` is called exactly once, before the first advancement (when `elapsedSeconds > 0`).〔Integration〕
 
@@ -1028,7 +1028,7 @@ This is a **larger and recurring** Pillar 6 hole than X10. 21 calls `openChest �
 
 **OQ1 — Split-absence vs one-absence equivalence; AC4 claims it but it is unverified.**
 
-AC4 says "two 4 h = one 8 h". But `resetAbsence` zeroes `checksThisAbsence` at the second absence's start (16 AC31) — so two 4 h absences get **one more check budget**. If the 8 h used all 3 checks, the split gives 6.
+AC4 says "two 3 h = one 6 h" (after D-3; the old "two 4 h = one 8 h" is void because 20 clamps an 8 h absence to 6 h). But `resetAbsence` zeroes `checksThisAbsence` at the second absence's start (16 AC31) — so two 3 h absences get **one more check budget**. If the 6 h used all 3 checks, the split gives 6.
 
 **This is not something this system can decide**: it is a direct consequence of "absence boundaries are defined by player sessions". **Suggested handling**: narrow AC4 to "holds when `checksThisAbsence` is not exhausted". **Pending 16's OQ1 conclusion** (`N = 3` ineffective in MVP).
 

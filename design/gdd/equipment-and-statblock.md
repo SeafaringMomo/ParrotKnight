@@ -601,18 +601,18 @@ unequip(state, slot) -> EquipSlice | EquipError
 
 ## Acceptance Criteria
 
-每条都可被 QA 独立验证。**下列全部字面量已在 2026-12-03 用可执行模型验证通过（12/12）。**
+每条都可被 QA 独立验证。**A/B/C/D 组字面量已于 2026-12-28 用可执行模型复核。** AC2/AC3/AC6 此前写成「只算装备」的旧值（24/72/`{12,8,16,8,24}`），与 C-2 后的 R1（`flat` = base + 装备 + 加点）以及 AC1（空配装 = base）自相矛盾，已改为 base-inclusive；任何按 R1 实现都会让旧值失败。
 
 ### A 组 — 合成（F1）
 
 | # | 断言 | 验证方式 |
 |---|---|---|
 | **AC1** | `compose({}, {POW:0,SPD:0,RES:0,VIT:0})` → `flat` 恰为 base 12/10/8/10/10、`PEN_permille 0` | 字面量 |
-| **AC2** | `compose({weapon:{POW:24}})` → `flat.POW === 24` | 字面量 |
-| **AC3** | 三件各 `{POW:24}` → `flat.POW === 72` | 上界 |
+| **AC2** | `compose({weapon:{POW:24}})` → `flat.POW === 36`（base 12 + 装备 24，C-2 后 `flat` 含 base） | 字面量 |
+| **AC3** | 三件各 `{POW:24}` → `flat.POW === 84`（base 12 + 72） | 上界 |
 | **AC4** | `compose({weapon:{PEN:960}})` → `PEN_permille === 900` | 钳制 |
 | **AC5** | 两件各 `{PEN:500}` → `PEN_permille === 900` | **累加后钳**，不是逐次钳 |
-| **AC6** | 武器 `{POW:12,SPD:8,PEN:320}` + 护甲 `{RES:16,VIT:8}` + 饰品 `{HP:24}` → `flat = {12,8,16,8,24}`、`PEN 320` | 字面量 |
+| **AC6** | 武器 `{POW:12,SPD:8,PEN:320}` + 护甲 `{RES:16,VIT:8}` + 饰品 `{HP:24}` → `flat = {24,18,24,18,34}`（base `{12,10,8,10,10}` + 装备 `{12,8,16,8,24}`，C-2 后 `flat` 含 base）、`PEN 320` | 字面量 |
 | **AC7** | 同一 `equipped` 调两次 `compose` → 深度相等 | 纯度 |
 | **AC8** | 累加与部位遍历顺序无关（`10+20+5 === 35`，任意顺序） | 交换律 |
 | **AC9** | `compose` 源码中 `Math.random` / `Date.now` / `performance.now` 出现次数 === 0 | `grep` |

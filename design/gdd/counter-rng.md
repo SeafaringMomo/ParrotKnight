@@ -86,7 +86,7 @@ hash32(seed: uint32, domain: uint32, subject: uint32, index: uint32) -> uint32
 ```
 
 规则：
-1. 每个**需要随机数的逻辑事件**在开始前向分配器请求一个新序号：`const eventId = allocEvent(cursor)`，返回 `cursor` 并把 `cursor` 加一。
+1. 每个**需要随机数的逻辑事件**在开始前向分配器请求一个新序号：`const { eventId, nextCursor } = allocEvent(cursor)`，然后把 `cursor` 写回为 `nextCursor`。**`allocEvent` 是纯函数**（F5），返回 `{eventId, nextCursor}` 而不是就地自增——旧稿这里写成 `const eventId = allocEvent(cursor)`，把返回值当成标量，与 F5 的两字段返回和 E2 表里的「就地自增」形成**三种描述**（2026-12-30 修正，评审 R-3）。就地自增的封装由调用方（系统 18 / 在线循环）负责。
 2. 序号**永不重用**。回滚不退还序号。
 3. `eventId` 通常**同时是该事件的实体 ID**（如掉落的 `itemId`）——一件装备的序号就是它的身份，也是它随机流的 subject。
 4. 同一事件内需要多样本时用不同的 `index`（0、1、2……），**不**推进 `cursor`。
@@ -120,14 +120,15 @@ nextFloat(ctx)  -> number          // = nextUint32(ctx) / 4294967296, 值域 [0,
 
 `nextFloat` 是**视图**，不是另一个随机源。`nextUint32 / 2**32` 精确可表示（分母是 2 的幂，分子 < 2³²），所以 `nextFloat` 逐位可复现。
 
-**R5 — 已实现的派生函数 `makeRng(seed)` 保留为内部封装。**
+**R5 — 已实现的派生函数 `makeRng(seed)` 保留，作为**导出的辅助函数**（不是counter-based 接口的一部分）。**
 
 `makeRng` 是 mulberry32 闭包，返回 `() => number`（float）。它**继续存在**，用于「给定一个种子，需要一连串有状态随机数」的场景——具体是系统 3 的 `deriveAffixes`，它的 Fisher–Yates 与星棒采样必须连续抽。
 
 规则：
-1. `makeRng` **不是**本系统的对外接口。它不读、不写 `rngCursor`。
+1. `makeRng` **不是** counter-based 随机接口的一部分（那个接口是 `nextUint32`/`nextFloat`/`allocEvent`），但它是本系统**导出的**函数，系统 3 会 `import` 它。它不读、不写 `rngCursor`。
 2. `makeRng` 的种子来自本系统的 `nextUint32`，由调用方传入。
 3. `makeRng` 与本系统的关系是**并列**，不是「旧的被新的取代」。
+4. **模块位置归 `src/game/rng/`**（`architecture.md:140`）。今天的 `src/game/rules.ts` 是脚手架，系统 2 落地时 `makeRng` **迁入 `rng/`**，`rules.ts` 的其余内容（`State`/`STEP`/`update`/`FIELD`）删除（`architecture.md:145`）。因此 AC49/AC50/AC52/AC53 的路径是 `rng/`，不是 `rules.ts`（2026-12-30 修正，评审 B-1/B-2）。
 
 | | `hash32` / `nextUint32` | `makeRng` |
 |---|---|---|
@@ -186,7 +187,7 @@ weightedPick(h: uint32, weights: int[]) -> int        // 累积减，整数，�
 
 | 系统 | 它要什么 | 本系统给什么 | 谁拥有接口 |
 |---|---|---|---|
-| **3** item-and-affix-model | 一次性种子 PRNG | `makeRng`（**内部封装，非公开接口**）；`affixSeed` 由 9 传入 | 3 拥有 `deriveAffixes` 的纯度契约；本系统拥有 `makeRng` 的实现 |
+| **3** item-and-affix-model | 一次性种子 PRNG | `makeRng`（**导出的辅助函数**，不是 counter-based 接口的一部分）；`affixSeed` 由 9 传入 | 3 拥有 `deriveAffixes` 的纯度契约；本系统拥有 `makeRng` 的实现 |
 | **9** loot-and-auto-pickup | 掉落稀有度、基础、`affixSeed` | `allocEvent` + `nextUint32(hash32(seed, LOOT, itemId, i))` | 9 拥有掉落表；本系统拥有抽样 |
 | **10** auto-explore-and-encounters | 遭遇抽取 | `allocEvent` + `hash32(seed, ENCOUNTER, eventId, i)` | 10 拥有遭遇权重；本系统拥有抽样 |
 | **11** chest-system | 开箱数与内容 | `allocEvent` **一箱一次**（累积时）+ 每件派生 `hash32(seed, CHEST, eventId, i)` 作 subject 喂 9 的 `dropOne`（C-5） | 11 拥有宝箱表；本系统拥有抽样 |
@@ -236,18 +237,20 @@ finalize(h):
 **Output Range:** 0 to 4294967295，均匀覆盖（实测 10⁶ 次抽样 0 碰撞；2²⁰ 次高四位分布最大偏差 0.033 个百分点）。
 **Example:** `hash32(7, LOOT, 42, 0) = 1002313092`；`hash32(7, LOOT, 42, 1) = 2346881634`；`hash32(7, LOOT, 42, 2) = 3617159194`。
 
-**边界（镜片要求，逐个变量）:**
+**边界（镜片要求，逐个变量；除标注外其余字段为 0）:**
+
+> **2026-12-28 修正。** `seed = 4294967295` 与 `subject = 4294967295` 两行原先都写着 `838040544`——那是 **AC5** 的值（`hash32(0xDEADBEEF, 1, 0xFFFFFFFF, 0)`），不是这两组输入的。按 F1 定义实算得 `4209281346` 与 `465945511`。「不退化」的判定（✅）未变，错的是数值。
 
 | 输入 | 结果 | 可用？ |
 |---|---|---|
 | `seed = 0` | `1106484830`（`domain=subject=index=0`） | ✅ `0x9E3779B9` 保证非退化 |
-| `seed = 4294967295` | `838040544` | ✅ |
+| `seed = 4294967295` | `4209281346`（其余字段为 0，与首行同基准） | ✅ |
 | `seed = -0` | 与 `0` 同值 | ⚠️ 见 Edge Cases：`-0` 必须被 `parse` 归一为 `0` |
 | `seed < 0`（如 `-1`） | JS 的 `XOR` 先做 ToInt32 符号扩展 → **静默不同值** | ❌ **必须在入口拒绝**，见 F1a |
-| `subject = 4294967295` | `838040544` | ✅ |
+| `subject = 4294967295` | `465945511`（其余字段为 0，与首行同基准） | ✅ |
 | `index` 翻转任意单比特 | 输出平均翻转 15.81 位（理想 16） | ✅ |
 
-**F1a — 输入域校验。** 四个输入必须逐个通过 `isUint32`（`Number.isInteger(x) && x >= 0 && x <= 0xFFFFFFFF`），否则抛 `RangeError('rng-input-not-uint32')`。**这不是防御性编程，是正确性要求**：JS 的 `XOR` 在遇到负数时先做 ToInt32（符号扩展），`hash32(-1, …)` 与 `hash32(4294967295, …)` 给出**不同**结果，而两者是同一个位模式。不拒绝就会出现「服务端算出 A、浏览器算出 B」。
+**F1a — 输入域校验。** 四个输入必须逐个通过 `isUint32`（`Number.isInteger(x) && x >= 0 && x <= 0xFFFFFFFF`），否则抛 `RangeError('rng-input-not-uint32')`；**`domain` 还必须属于 `RNG_DOMAIN` 闭集，否则抛 `RangeError('unknown-rng-domain')`**（R3 第 2 条——旧稿只查 `isUint32`，所以 `hash32(7, 4, …)` 会被静默接受，2026-12-30 修正，评审 R-1 / AC56）。**这不是防御性编程，是正确性要求**：JS 的 `XOR` 在遇到负数时先做 ToInt32（符号扩展），`hash32(-1, …)` 与 `hash32(4294967295, …)` 给出**不同**结果，而两者是同一个位模式。不拒绝就会出现「服务端算出 A、浏览器算出 B」。
 
 > `Number.isInteger(-0)` 为 `true` 且 `-0 >= 0` 为 `true`，所以 `-0` 会通过 F1a。它的处理不在这里，在 `parse`（Edge Cases）——入口只保证「不是明显错的」，归一化是存档层的职责。
 
@@ -296,9 +299,10 @@ rangeDraw(h, lo, hi) = lo + (h mod (hi − lo + 1))
 
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
-| `h` | int | 0 … 4294967295 | calculated（`nextUint32`） | 随机值 |
-| `lo` | int | −2³¹ … 2³¹−1 | data file | 闭区间下界 |
-| `hi` | int | −2³¹ … 2³¹−1 | data file | 闭区间上界，`hi ≥ lo` |
+| `h` | int | 0 … 4294967295 | calculated（`nextUint32`） | 随机值。**必须在本函数入口校验为 uint32**，否则抛 `RangeError('h-not-uint32')`——`-1 % 5 === -1` 在 JS 里成立，不校验会返回低于 `lo` 的值（2026-12-30 修正，评审 R-2 / AC57） |
+| `lo` | int | −2³¹ … 2³²−1 | data file | 闭区间下界 |
+| `hi` | int | −2³¹ … 2³²−1 | data file | 闭区间上界，`hi ≥ lo`。**旧稿把上界写成 2³¹−1，但 AC19 用 `hi = 0xFFFFFFFF = 4,294,967,295`——那是 2³²−1，超出旧声明**（2026-12-30 修正，评审 SD + QA）。两个端点都取整值域，`span = hi − lo + 1 ≤ 2³²` 与公式一致 |
+| `span` | int | 1 … 2³² | calculated | `hi − lo + 1`。**旧稿从未把它列为变量**，但下方的偏量表与安全范围都以它为主键（2026-12-30 修正，评审 R-7） |
 
 **Output Range:** `lo` to `hi`（含两端）。
 **Example:** `rangeDraw(1002313092, 1, 4) = 1 + (1002313092 mod 4) = 1 + 0 = 1`。
@@ -317,12 +321,14 @@ rangeDraw(h, lo, hi) = lo + (h mod (hi − lo + 1))
 
 | `span` | 相对过采 | 本游戏是否出现 |
 |---|---|---|
-| 3（三种稀有度档） | 6.4×10⁻⁹ % | 是 → 无影响 |
+| 3（三种稀有度档） | **7.0×10⁻⁸ %** | 是 → 无影响 |
 | 100（掉落条目） | 2.3×10⁻⁶ % | 是 → 无影响 |
 | 10⁶ | 0.023 % | 否 |
 | 10⁹ | 25 % | 否 |
 
-**决定：接受取模偏，不加拒绝采样。** 理由：本系统的 `span` 都在 100 以内（掉落表条目、遭遇种类、宝箱数量），过采量级在 10⁻⁸ 以下。拒绝采样需要「样本不合格就换 `index` 重抽」，而这会让 `rangeDraw` 反过来推进 `index`，破坏 R2 中「同一事件内 `index` 由调用方决定」的规则，并使 `index → uint32` 的双射失效。**用 10⁻⁸ 的偏换掉一个结构保证，是坏交易。**
+**决定：接受取模偏，不加拒绝采样。** 理由：本系统的 `span` 都在 100 以内（掉落表条目、遭遇种类、宝箱数量），过采量级在 **10⁻⁷ 以下**（`span=3` 是最大的一个，7.0×10⁻⁸ %；`span≥100` 更小）。拒绝采样需要「样本不合格就换 `index` 重抽」，而这会让 `rangeDraw` 反过来推进 `index`，破坏 R2 中「同一事件内 `index` 由调用方决定」的规则，并使 `index → uint32` 的双射失效。**用 10⁻⁷ 的偏换掉一个结构保证，是坏交易。**
+
+> **修正（2026-12-30，评审 B-4）：本条原写「10⁻⁸ 以下」，且 `span=3` 行写 `6.4×10⁻⁹ %`。两者都错了。** 实算 `1/floor(2³²/3) = 6.98×10⁻⁸ %`，是原值的 **10.9 倍**，所以「10⁻⁸ 以下」对 `span=3` 不成立。`span=100`（2.3×10⁻⁶ %）、`10⁶`（0.023 %）、`10⁹`（25 %）三行原本就是对的。结论（接受偏差）不变——量级仍是可忽略的——但被引用的那个数必须是对的。
 
 > 这是显式记录的决定，不是疏漏。若将来出现 `span > 10⁵` 的用法，届时重新评估——那时的正确答案是在**该调用点**做拒绝采样，而不是改 `rangeDraw` 的语义。
 
@@ -336,7 +342,7 @@ weightedPick(h, weights):
   for i in 0 .. len(weights)-1:                 # 逐项校验先于求和
     if not (isInteger(weights[i]) and weights[i] >= 1): throw RangeError('weights-invalid')
   W = SUM(weights[i])
-  if W > 0xFFFFFFFF: throw RangeError('weights-too-large')
+  if W > 0x7FFFFFFF: throw RangeError('weights-too-large')   # 2^31, 不是 2^32 — 见 F4a 第 2 条
   r = h mod W
   for i in 0 .. len(weights)-1:
     if r < weights[i]: return i
@@ -348,8 +354,8 @@ weightedPick(h, weights):
 
 | Variable | Type | Range | Source | Description |
 |---|---|---|---|---|
-| `h` | int | 0 … 4294967295 | calculated | 随机值 |
-| `weights` | int[] | 每项 **≥ 1**，`W ≤ 4294967295` | data file | 各项权重 |
+| `h` | int | 0 … 4294967295 | calculated | 随机值。**入口须校验为 uint32**，否则抛 `RangeError('h-not-uint32')`——`weightedPick(-1, [1,4,3,1])` 会因 `r = -1 < 1` 静默返回下标 0（2026-12-30 修正，评审 R-2 / AC57） |
+| `weights` | int[] | 每项 **≥ 1**，`W ≤ 2147483647`（2³¹−1） | data file | 各项权重 |
 
 **Output Range:** 0 to `len(weights) − 1`，概率 `weights[i] / W`。
 **Example:** 权重 `[1,4,3,1]`，`h = 1002313092` → `W = 9`，`r = 1002313092 mod 9 = 3`；`3 < 1`? 否，`r = 2`；`2 < 4`? 是 → **返回 1**。
@@ -362,6 +368,7 @@ weightedPick(h, weights):
 | **空数组** `[]` | **抛 `RangeError('weights-empty')`** | ✅ 具名拒绝 |
 | **全零** `[0,0]` | **抛 `RangeError('weights-invalid')`**（不是 `weights-empty`） | ✅ 具名拒绝，见 F4a 第 1 条 |
 | **最大权重** `[2^31, 2^31]` | `W = 2^32` 超限 → **抛 `weights-too-large`** | ✅ 具名拒绝 |
+| **`W` 刚过 2³¹** `[2^31, 1]` | `W = 2³¹+1` 超新界限 → **抛 `weights-too-large`**（旧界会放行并产生 **2× 偏**，见 F4a 第 2 条 / AC55） | ✅ 具名拒绝 |
 | **负权重** `[-4,10]` | **索引 0 静默不可达**（实测三个 `h` 全返回 1） | ❌ **必须拒绝**，见 F4a |
 | **非整数权重** `[0.5,1.5]` | `h mod 2` 结果与意图不符（实测 `h=1` 返回 1，`h=0` 返回 0，看似正常但 `W` 是浮点和） | ❌ **必须拒绝**，见 F4a |
 | **单零项** `[0,1]` | 索引 0 不可达，索引 1 恒选 | ❌ **拒绝**，理由见下 |
@@ -371,7 +378,9 @@ weightedPick(h, weights):
 1. **先查空表，再逐项查值，最后查和。** 这个顺序是规范的一部分：`[]` → `weights-empty`；`[0,0]` → `weights-invalid`（不是 `weights-empty`）。两条规则同时可能命中时，**逐项校验优先**——空表是"没有可选项"，零权重是"表里有不合法的项"，两者的病因不同，混成一个错误码会让调用方改错地方。
 
    `weights` 长度 ≥ 1，且**每项是正整数**（`Number.isInteger(w) && w >= 1`），否则 `weights-invalid`。负权重让前面的项不可达（已实测）；非整数让取模语义失真（`0.1 × 10` 的浮点和是 `0.9999999999999999`）；**零项同样拒绝**——零本身语义清晰（不可达），但它唯一的实际用途是「临时关掉一个选项」，而运行时开关应该**换表**，不是在表里塞 0：塞 0 会改变 `W`，从而改变所有其它项的概率，这几乎从不是调用方想要的。
-2. `W ≤ 0xFFFFFFFF`，否则 `weights-too-large`。`W > 2^32` 时 `h mod W` 恒等于 `h`（因为 `h < 2^32`），后段权重永远抽不到，且不报错。
+2. **`W ≤ 2³¹−1`（`0x7FFFFFFF`），否则 `weights-too-large`。**
+   **旧稿的上界写成 `0xFFFFFFFF`（2³²−1），那会放行一段 2× 有偏的区间（2026-12-30 修正，评审 B-3）。** 实测：`W ∈ (2³¹, 2³²]` 时 `floor(2³²/W) = 1`，于是 `r < 2³²−W` 的那些下标拿到 `2/2³²` 的概率，其余拿到 `1/2³²`——**最大值是最小值的整 2 倍**。`W = 2³¹+1`、`W = 3×10⁹`、`W = 2³²−1` 三种取值都复算过，`max/min = 2.000×`。把上界压到 `2³¹−1` 后 `floor(2³²/W) ≥ 2`，偏差回落到 `1/floor(2³²/W) ≤ 50%` 的量级，且本游戏的 `W` 实际只有几百（掉落表条目数），实际偏差是 `10⁻⁷` 级。
+   **旧文的论证也是错的**：它说「`W > 2^32` 时 `h mod W` 恒等于 `h`」——那是真的，但那个区间已被守卫拒绝，**守卫真正放行的是它没讨论的 `(2³¹, 2³²]`**。AC28 只测了 `W = 2³²`（恰好被拒的那个无害值），没有一条 AC 覆盖这个区间；已补 AC55。
 3. 循环末尾的 `throw new Error('unreachable')` **不可达**——它是给编译器看的穷尽分支，且**故意用裸 `Error` 而非 `RangeError`**：若它被执行，说明上面的校验被绕过，那是实现 bug 不是输入错误，错误类型必须能让调用方区分。
 
 ### F5 — `allocEvent`
@@ -555,7 +564,7 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 | 参数 | 安全范围 | 越界的后果 |
 |---|---|---|
 | `rangeDraw` 的 `span = hi−lo+1` | 1 … 10⁵ | 超过 10⁵ 取模偏 > 0.02%，需在该调用点改拒绝采样 |
-| `weightedPick` 的每项权重 | 1 … 2³²−1 | 0 或负 → 抛错；和为 0 → 抛错；和 > 2³² → 抛错 |
+| `weightedPick` 的每项权重 | 1 … 2³¹−1，且和 `W ≤ 2³¹−1` | 0 或负 → 抛错；和为 0 → 抛错；和 > 2³¹−1 → `weights-too-large`（**旧界是 2³²，会放行 2× 有偏区间**，见 F4a 第 2 条） |
 | 权重表长度 | 1 … 数百 | 无硬上限，但 `W` 必须 ≤ 2³²−1 |
 
 ## Visual/Audio Requirements
@@ -607,11 +616,13 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 
 | # | 文档 | 现文 | 改为 | 理由 | 谁批准 |
 |---|---|---|---|---|---|
-| **X1** | `systems-index.md` 第 219 行（契约 C-1） | `resolveBoss(build, bossDef, rng) → outcome` | `resolveBoss(build, bossDef) → outcome` | 签名里留一个永远不能用的参数，等于靠约定而非类型系统强制 C-1。改为不出现后，"墙与随机无关"由编译器保证（本系统 R6） | 待批 |
+| **X1** | `systems-index.md` 第 219 行（契约 C-1） | `resolveBoss(build, bossDef, rng) → outcome` | `resolveBoss(build, bossDef) → outcome` | 签名里留一个永远不能用的参数，等于靠约定而非类型系统强制 C-1。改为不出现后，"墙与随机无关"由编译器保证（本系统 R6） | **⚠ 待批，但已事实上落地一半**：索引第 138 行（系统 15 行）与 `boss-build-check.md:100` 都已是 2 参，只有第 219 行还是 3 参。见下方 X1 注 |
 | **X2** | `game-concept.md` 第 380 行 | 「`rngCursor`，**每次抽样推进**」 | 「`rngCursor`，**每次事件推进**」 | 「每次抽样推进」会让一次多抽/少抽/重试全体错位。实测同一装备的 `affixSeed` 从 `2266099036` 变成 `1508321999`（本系统 R2） | 待批 |
 | **X3** | `systems-index.md` 第 37 行 + `state-envelope-and-migrations.md` `meta` 规格 | **✅ 已落地（2026-12-25，N-2）**：信封 `meta` 已从 `{savedAt, gameBuild}` 扩到五字段，含 `tickHz` 与 `seed` | 推进链**不改**；`meta` 现有 `tickHz: int` 与 `seed: uint32` | 服务端自定推进粒度（2026-12-01 裁决），但重放必须能验证频率一致。`tickHz` 属执行环境描述，不属 `rng` 片（本系统 E2） | ✅ 已闭合 |
 
 > **X2 的措辞要小心**：不能只说「改成事件推进」就完事——概念文档同一段还写着「seeded from `hash(baseSeed, cursor)`」，那是**两输入**哈希，而本系统是**四输入** `hash(seed, domain, subject, index)`。所以 X2 实际是两处：`rngCursor` 的语义 + 哈希签名。**建议整段重写而不是替换短语**，否则改完仍然自相矛盾。
+
+> **⚠ X1 的矛盾是**文档内部**的，不是与本系统的**（2026-12-30 记录，评审 B-6）。`systems-index.md` 对同一份契约给了两种签名：第 219 行写 `resolveBoss(build, bossDef, rng)`，第 138 行写 `resolveBoss(build, bossDef)`；系统 15 的 GDD（`boss-build-check.md:100`）已按 2 参实现，并在 `:103` 断言 `resolveBoss.length === 2`。**所以 X1 不是「本系统请求一个改动」，而是「索引自相矛盾，且下游已经按新说法写了」。** 在用户裁定前，本系统不做任何编辑：AC51 标记为「X1 批准前不可测」，而不是伪造成已通过。两条出路——(a) 批准 X1，把索引第 219 行改成 2 参（那 15 就是对的）；(b) 不批准，那 15 的 2 参签名与它的 `length === 2` 断言必须先回退。**这是一个需要用户裁定的契约问题，不是文档笔误。**
 
 ### 本系统引用的其他文档值
 
@@ -662,8 +673,8 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 | **AC4** | `hash32(0, 0, 0, 0) === 1106484830` | 单元测试；断言种子 0 不退化 |
 | **AC5** | `hash32(0xDEADBEEF, 1, 0xFFFFFFFF, 0) === 838040544` | 单元测试；断言 uint32 上界 |
 | **AC6** | 同一四元组调用两次，返回值 `===` | 纯函数性 |
-| **AC7** | 对 `seed` 任意单比特翻转（32 个位置），输出与原值不同的位数均值 ∈ [15, 17] | 统计测试，32 × 500 个 subject |
-| **AC8** | 固定 `(seed=7, domain=1, subject=42)`，`index` 取 0…299999，300000 个输出**无重复** | 双射性 |
+| **AC7** | 对 `seed` 的 32 个单比特位置逐一翻转（每位置固定 500 个 subject），**每个位置的均值**单独落在 [15.7, 16.3]，无任何一个位置低于 14.5 | 统计测试。**旧容差 [15,17] 太松：实测「有一个 bit 完全失效」均值为 15.485，仍会通过**（2026-12-30 修正，QA 评审）。同时把 F1 边界表里的 15.81 与 F6 的 15.98/16.01 统一说明为不同抽样，避免读者以为矛盾 |
+| **AC8** | 固定 `(seed=7, domain=1, subject=42)`，`index` 取 **0…299999 逐一枚举**，300000 个输出**无重复** | 双射性。2³² 上 30 万抽样按生日界应出现约 10.5 次碰撞，所以「0 次」是真结果，不是重言式 |
 | **AC9** | `hash32(-1, 0, 0, 0)` 抛 `RangeError('rng-input-not-uint32')` | F1a；**不得**静默当成 `0xFFFFFFFF` |
 | **AC10** | `hash32(4294967296, 0, 0, 0)` 抛 `RangeError('rng-input-not-uint32')` | F1a；`2^32` 越界 |
 | **AC11** | `hash32(1.5, 0, 0, 0)` 抛 `RangeError('rng-input-not-uint32')` | F1a |
@@ -674,9 +685,9 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 | # | 断言 | 验证方式 |
 |---|---|---|
 | **AC13** | `nextFloat({seed:7,domain:1,subject:42,index:0}) === 0.23336920235306025` | 字面量断言 |
-| **AC14** | 10 万次抽样，`nextFloat` 的值域 ⊆ [0, 1)，**无一个 === 1** | 半开区间 |
-| **AC15** | `nextUint32 === 0xFFFFFFFF` 时 `nextFloat === 0.9999999997671694` | 上界 |
-| **AC16** | 10 万次抽样，`v / 2^32 * 2^32 === v` 全部成立 | 精确往返 |
+| **AC14** | 对 `index = 0…99999`（枚举**写死**，`seed=7,domain=1,subject=42`），`nextFloat` 全部 ⊆ [0, 1) 且**无一个 === 1** | 半开区间。**旧稿未写枚举方式**，测试者无法复现同一批样本（2026-12-30 修正，QA 评审） |
+| **AC15** | `nextUint32 === 0xFFFFFFFF` 时 `nextFloat === 0.9999999997671694` | 上界。**这条覆盖了 AC14/AC16 的实质**——对 `v < 2³²` 的整数，`v/2³² < 1` 与 `v/2³²*2³² === v` 都是 IEEE-754 的恒等式，单独成 AC 没有回归能力 |
+| **AC16** | 对 `index = 0…99999`（同上枚举），`nextFloat` 由 `nextUint32` 除得且 `nextFloat * 2^32 === nextUint32` 精确成立 | 精确往返。**枚举已写死**；并说明它只在分母是 2 的幂时成立，不是一般浮点性质 |
 
 ### C 组 — 取值操作（F3、F4）
 
@@ -684,10 +695,11 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 |---|---|---|
 | **AC17** | `rangeDraw(1002313092, 1, 4) === 1` | 字面量 |
 | **AC18** | `rangeDraw(h, 5, 5) === 5`，对任意 `h` | 单元素区间 |
-| **AC19** | `rangeDraw(0, 0, 0xFFFFFFFF) === 0` | 满域 |
+| **AC19** | `rangeDraw(0, 0, 0xFFFFFFFF) === 0` | 满域（`span = 2³²`）。**注意这与 Tuning Knobs 的「安全范围 span 1…10⁵」不同层**：安全范围是**给下游的调用建议**，`rangeDraw` 本身在 `span = 2³²` 时仍按公式返回（`h mod 2³² = h`）。两处不矛盾，但旧稿没说明区别（2026-12-30 记录，QA 评审） |
+| **AC19a** | `rangeDraw(3, -10, 10) === -7` | 负下界。F3 边界表写了 `−7`，但旧稿没有任何 AC 断言它（2026-12-30 补，评审 R-2） |
 | **AC20** | `rangeDraw(h, 10, 5)` 抛 `RangeError('range-empty')` | `lo > hi` |
 | **AC21** | `weightedPick(1002313092, [1,4,3,1]) === 1` | 字面量；`W=9, r=3` |
-| **AC22** | 权重 `[1,4,3,1]` 20 万样本，各索引占比与 `11.11/44.44/33.33/11.11` 相差 < 1.0 pp | 分布 |
+| **AC22** | 权重 `[1,4,3,1]`，对 `h = hash32(7, 1, i, 0)`（`i = 0…199999` **枚举写死**）20 万样本，各索引占比与 `11.11/44.44/33.33/11.11` 相差 < **0.4** pp | 分布。**旧的「20 万样本」没写 `h` 怎么来，且 1.0 pp 在 n=200k 下约 14σ，太松；0.4 pp 约 5σ**（2026-12-30 修正，QA 评审） |
 | **AC23** | `weightedPick(h, [])` 抛 `RangeError('weights-empty')` | 空表 |
 | **AC24** | `weightedPick(h, [0,0])` 抛 `RangeError('weights-invalid')`——**不是** `weights-empty` | 全零；F4a 第 1 条的校验顺序 |
 | **AC25** | `weightedPick(h, [0,1])` 抛 `RangeError('weights-invalid')` | 零项拒绝（F4a） |
@@ -702,10 +714,10 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 |---|---|---|
 | **AC30** | `allocEvent(0)` 返回 `{eventId: 0, nextCursor: 1}` | 字面量 |
 | **AC31** | `allocEvent(0xFFFFFFFE)` 返回 `{eventId: 0xFFFFFFFE, nextCursor: 0xFFFFFFFF}` | 边界 |
-| **AC32** | `allocEvent(0xFFFFFFFF)` 抛 `RangeError('rng-cursor-exhausted')` 且**不修改** `cursor` | 边界；不得回绕 |
-| **AC33** | 调用 `allocEvent` 300 次，`eventId` 序列严格递增且**无重复** | 永不重用 |
-| **AC34** | 调用 `nextUint32` 100 次，`rng.cursor` **不变** | R2：纯函数不推进 |
-| **AC35** | 同一事件内 `index` 取 0…4 得 5 个不同值，且 `cursor` **不变** | R2 第 4 条 |
+| **AC32** | `allocEvent(0xFFFFFFFF)` 抛 `RangeError('rng-cursor-exhausted')`，**且返回值未被产生**（纯函数：标量入参无法被修改，「不修改 cursor」是重言式，故改为断言「不返回 `nextCursor`」） | 边界；不得回绕（2026-12-30 修正，QA 评审：旧表述是重言式） |
+| **AC33** | 循环 300 次取 `{eventId, nextCursor}` 并**把 `nextCursor` 写回**，300 个 `eventId` 严格递增且**无重复** | 永不重用。**必须写明「写回」**——F5 是纯函数，不写回则每次调用入参都是 0（2026-12-30 修正，QA 评审） |
+| **AC34** | 调 `nextUint32` 100 次，**不调用 `allocEvent`**；随后 `allocEvent(cursor)` 返回的 `eventId` 仍是原 `cursor` | R2：纯函数不推进。**`nextUint32` 根本收不到 `cursor`（它的入参是 `{seed,domain,subject,index}`）**，所以旧表述「`rng.cursor` 不变」无法表达（2026-12-30 修正，QA 评审） |
+| **AC35** | 同一事件内 `index` 取 0…4 得 5 个互不相同的 `nextUint32` 值 | R2 第 4 条。同样不涉及 `cursor` |
 
 ### E 组 — 顺序无关性（R1、E1）
 
@@ -724,27 +736,36 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 | **AC41** | `parse({cursor: 1.5})` 返回 `slice-malformed` | E8 |
 | **AC42** | `parse({cursor: NaN})`、`parse({cursor: Infinity})`、`parse({cursor: "5"})`、`parse({cursor: null})` 全部返回 `slice-malformed` | E8 相邻输入 |
 | **AC43** | `parse({cursor: 4294967296})` 返回 `slice-malformed` | E8 上界 |
-| **AC44** | `parse({cursor: 0})` 与 `parse({cursor: 0xFFFFFFFF})` 均成功 | 合法边界 |
+| **AC44** | `parse({cursor: 0})` 与 `parse({cursor: 0xFFFFFFFF})` 均成功 | 合法边界。**注意 `0xFFFFFFFF` 是一个「可读入但无法再分配」的终态存档**：`parse` 必须接受它（它是合法状态），但下一次 `allocEvent` 会抛 `rng-cursor-exhausted`（E7）。**这个终态的调用方行为没有规定**——归系统 20，见 OQ6（2026-12-30 记录，评审 R-4） |
 
 ### G 组 — 部署与重放（E2）
 
 | # | 断言 | 验证方式 |
 |---|---|---|
-| **AC45** | 存档 `meta.tickHz = 10`，执行器 `tickHz = 60` → 重放抛 `RangeError('tick-hz-mismatch')` 并回报 `{stored: 10, current: 60}` | E2 |
-| **AC46** | 存档 `meta.tickHz = 10`，执行器 `tickHz = 10` → 重放成功 | 一致时放行 |
-| **AC47** | 存档缺少 `meta.tickHz` → 重放拒绝（不是默认放行） | **缺席不得默认为宽松值** |
-| **AC48** | 同一存档、两个不同进程（浏览器与 Node）跑同一事件序列 → `cursor` 序列与全部 uint32 **逐字节相同** | 跨环境一致性；`rules.ts` 零 import 是前提 |
+| **AC45** | 存档 `meta.tickHz = 60`，执行器 `tickHz = 1` → 重放抛 `RangeError('tick-hz-mismatch')` 并回报 `{stored: 60, current: 1}` | E2。**旧稿用 `stored = 10`，那个值过不了系统 1 的阶段 1 校验**（`tickHz ∈ {1,30,60}`），根本到不了 E2 的比较——见 AC45a |
+| **AC46** | 存档 `meta.tickHz = 1`，执行器 `tickHz = 1` → 重放成功 | 一致时放行。**两个值都必须是 MVP 实际写的 `1`**（架构裁定 2026-12-29，`state-envelope-and-migrations.md:87`） |
+| **AC45a** | 直接构造 `meta = {..., tickHz: 10}` 并交给 `codec.encode` → 返回 `{ok:false, reason:'invalid-meta'}`（**不是** E2 的 `tick-hz-mismatch`） | **这条把两个错误分开**：`10` 是信封阶段的非法元数据（`state-envelope-and-migrations.md:155`、`codec.ts:82`），不是重放阶段的不匹配。旧稿的 AC45/AC46 用了 `10`，等于让 E2 永远测不到（2026-12-30 修正，评审 B-5） |
+| **AC47** | 存档缺少 `meta.tickHz` → **信封阶段**拒绝为 `malformed-envelope`（不是重放默认放行） | **缺席不得默认为宽松值**——但拒绝发生在信封，不在 E2（同样见 B-5） |
+| **AC48** | 同一存档、两个不同进程（浏览器与 Node）跑同一事件序列 → `cursor` 序列与全部 uint32 **逐字节相同** | 跨环境一致性；`src/game/rng/` 零 import 是前提。**测试类别是 Integration（需 Node + 浏览器两个运行时），不进 `tests/unit/`** |
 
 ### H 组 — 契约与文档一致性
 
 | # | 断言 | 验证方式 |
 |---|---|---|
-| **AC49** | `src/game/rules.ts` 的 import 语句数 === 0 | 零依赖；`grep -c '^import'` |
-| **AC50** | `src/game/rules.ts` 的**代码**（剔除注释后）中 `Math.random` 与 `Date.now` 出现次数 === 0 | 确定性。**必须剔除注释**——第 27 行的文档注释里写着「never Math.random」，直接 grep 会数到它并假失败 |
-| **AC51** | `resolveBoss` 的 TypeScript 签名**参数个数 === 2** | X1 落地后 |
-| **AC52** | `makeRng` 仍可从 `src/game/rules.ts` 导入，且 `makeRng(0xFFFFFFFF)()` 的值 ∈ [0,1) | R5；系统 3 第 147 行要求原样接受 uint32。实测首值 `0.8964226141106337` |
-| **AC53** | `src/game/rules.ts` 的代码中不出现 `cursor` / `rngCursor` 字样 | R5 第 1 条：不读不写游标（实测代码中 0 处） |
-| **AC54** | `RNG_DOMAIN` 的值是 `{0,1,2,3}` 且连续无重复 | R3；构建期检查 |
+| **AC49** | `src/game/rng/` 的 import 语句数 === 0 | 零依赖；`grep -c '^import' src/game/rng/*.ts`。**路径是 `rng/`，不是 `rules.ts`**——后者是脚手架，系统 2 落地时其内容迁入 `rng/` 并删除（`architecture.md:145`，评审 B-1） |
+| **AC50** | `src/game/rng/` 的代码中 `Math.random` 与 `Date.now` 出现次数 === 0，**由 ESLint 的 `no-restricted-properties` 强制** | 确定性。**类别是 lint，不是 unit**（2026-12-30 修正，QA 评审）：grep「剔除注释」没有可复现的实现（TS 7 无 JS API，且 grep 看不见字符串里的 `//`）；`rules.ts` 的 JSDoc 里恰好有一处 `Math.random`，普通 grep 会假失败 |
+| **AC51** | `resolveBoss.length === 2` | **〔BLOCKED：X1〕** 不是当下的 AC，是一条待批准后的断言：`resolveBoss` 尚未实现，且 OQ1 仍把 X1 标为未批准（2026-12-30 修正，QA 评审）。系统 15 已按 2 参写（`boss-build-check.md:100`），所以这个「未批准」本身是 B-6 的矛盾点 |
+| **AC52** | `makeRng` 可从 `src/game/rng/` 导入（**不是 `rules.ts`**），`makeRng(0xFFFFFFFF)()` **恰好等于 `0.8964226141106337`**（不是「∈ [0,1)」——那个断言在 ToInt32 静默回绕时也会通过）。**且越界种子必须拒绝**：`makeRng(-1)` 与 `makeRng(2**32)` 抛 `RangeError('rng-input-not-uint32')`；今天的 `rules.ts:30` 写 `seed \| 0`，所以 `makeRng(-1) === makeRng(0xFFFFFFFF)`（2026-12-30 修正，QA 评审） | R5；系统 3 第 147 行要求原样接受 uint32 |
+| **AC53** | `src/game/rng/` 的代码中不出现 `cursor` / `rngCursor` 字样 | R5 第 1 条：不读不写游标（`rules.ts` 实测 0 处） |
+| **AC54** | `RNG_DOMAIN` 的值是 `{0,1,2,3}` 且连续无重复 | R3。**`as const` 对象形式无法让构建失败**（类型不检查连续性）；要构建期强制，须改成冻结 `as const` 元组 + `IndexOf` 映射类型，字面量即其位置（OQ8、评审 R-6） |
+
+### I 组 — 输入域与偏（2026-12-30 补，评审 R-1/R-2/B-3）
+
+| # | 断言 | 验证方式 |
+|---|---|---|
+| **AC55** | `weightedPick(h, [2**31, 1])`（`W = 2³¹+1`）抛 `RangeError('weights-too-large')` | **新界限 2³¹−1 的验收**；旧界会放行并产生 2× 偏（F4a 第 2 条）。同时断言 `weightedPick(h, [2**30, 2**30])`（`W = 2³¹`）**不抛** |
+| **AC56** | `hash32(7, 4, 0, 0)`（域号 4，不在 `RNG_DOMAIN` 闭集内）抛 `RangeError('unknown-rng-domain')` | R3 第 2 条。**旧稿只在散文里要求，F1a 只查 `isUint32`，所以域号 4 会被静默接受**（评审 R-1）；`architecture.md:454` 期望这个抛出 |
+| **AC57** | `rangeDraw(-1, 2, 6)` 与 `weightedPick(-1, [1,4,3,1])` 均抛 `RangeError('h-not-uint32')` | F3/F4 不重新校验 `h`，而 JS 的 `-1 % 5 === -1`：前者会返回低于 `lo` 的 `1`，后者会静默返回下标 0（评审 R-2） |
 
 ### 明确不被验收的东西（记录以免被误当成遗漏）
 
@@ -765,10 +786,10 @@ allocEvent(cursor) = { eventId: cursor, nextCursor: cursor + 1 }
 | **OQ2** | ~~`seed` 存哪层~~ **✅ 已闭合 2026-12-25（N-2）：`meta.seed`，归系统 1 拥有 schema、系统 2 生产、系统 20 写入。** | — | ✅ 已闭合 | F1 的 `seed` 来源；E5 的复现能力 |
 | **OQ3** | **域表将来如何扩展？** 现在 4 个域覆盖 MVP 的 6 个下游。Alpha 增加系统 27–32 时，是继续加域号（升片 version），还是改为「调用方自带域号但需注册」？ | 用户 | Alpha 设计期 | 不是 MVP 阻塞项 |
 | **OQ4** | **服务端是否与客户端共用同一份 `rules.ts`？** 2026-12-01 裁决为「只设计服务端」，但同时批准「开发态允许浏览器当执行器」。这意味着**同一份代码在两处跑**，而 AC48 断言它们逐字节相同。服务端用的是 Node 还是别的运行时？ | technical-director | `/create-architecture` | AC48 的验证环境 |
-| **OQ5** | **`tickHz` 取什么值？** 本文档只要求「存档记录它并在重放时比对」，没有规定数值。候选：1（规则按整数秒）、10、60 | technical-director | `/create-architecture` | E2 的 `stored` 值；离线性能预算（概念第 376 行的实测表显示 1 Hz 在手机上无压力，60 Hz 在 7 天缺席时卡 14–125 秒） |
+| **OQ5** | ~~`tickHz` 取什么值？~~ **✅ 已闭合 2026-12-29（架构裁定）：`tickHz = 1`**——所有规则已是整数秒，在线循环与 18 的段驱动同频（`architecture.md:395`）。`30`/`60` 只在信封的合法集合里为将来的亚秒规则保留，MVP 从不写。旧稿的「候选：1、10、60」作废：**`10` 根本不在信封的合法集合 `{1,30,60}` 里**，AC45/AC46 因此曾不可达（2026-12-30 修正，评审 B-5） | — | ✅ 已闭合 | — |
 | **OQ6** | **游标耗尽的玩家体验是什么？** E7 说「系统 20 有机会说『这个世界太老了』」，但没说具体文案或流程 | 用户 + writer | 系统 20 设计时 | 不是 MVP 阻塞项（497 天 @ 100 事件/秒） |
 | **OQ7** | **宝箱开出数没有视觉承载规则**（art-bible §2.3 没有对应状态） | art-director | 系统 11 设计时 | 系统 11 的 Visual/Audio 节 |
-| **OQ8** | **`RNG_DOMAIN` 是否要拒绝跳号？** R3 说「必须唯一且连续从 0 起」，但没说不连续时是编译错误还是运行时错误。TypeScript 无法表达「值域恰好是 0..N」，只能靠单元测试 | gameplay-programmer | 实现期 | AC54 的形式 |
+| **OQ8** | **`RNG_DOMAIN` 是否要拒绝跳号？** R3 说「必须唯一且连续从 0 起」，但没说不连续时是编译错误还是运行时错误。**旧文说「TypeScript 无法表达值域恰好 0..N，只能靠单元测试」——这不准确**（2026-12-30 修正，评审 R-6）：把表定义成**冻结的 `as const` 元组**并用 `IndexOf` 映射类型取位置，每个字面量就是它的元组下标，连续性与唯一性都变成结构性的。TS 做不到的是**检查一个手写对象字面量**的连续性，不是做不到这件事本身。所以正确的问题是「要不要改声明形式」，而不是「能不能构建期检查」。 | gameplay-programmer | 实现期 | AC54 的形式 |
 | **OQ9** | **「读到 `seed` 就能推算后续掉落」是可接受的取舍吗？** CD-GDD-ALIGN 判为 CONCERNS（已接受）：三条补救都比问题更糟——① 加盐/隐藏 seed 破坏 E5 的复现能力，而 C-3 验收依赖它；② 服务端不暴露 seed 属系统 20 的 UI 决定；③ 加密推送超出 MVP 且违背概念第 394 行「单人游戏不做反作弊」。**处置**：服务端权威部署下玩家本来拿不到 seed；MVP 的单机开发态接受此性质 | 用户 | 系统 20 设计时 | 不阻塞本系统 |
 
 ### 已被本次设计关闭的旧问题
